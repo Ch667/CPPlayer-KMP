@@ -159,7 +159,7 @@ private fun AlbumDetailContent(
             (track.album?.contains(q, ignoreCase = true) == true)
         }
     }
-    val mediaIds = filteredTracks.map { cp.player.core.music.CPMediaId.toCanonicalMediaId(it.id, provider) }
+    val mediaIds = filteredTracks.map { AppModel.toMediaId(it.id, provider) }
 
     val playAt: (Int) -> Unit = { index ->
         filteredTracks.getOrNull(index)?.let { CoverFlight.play(it.id, it.coverUrl) }
