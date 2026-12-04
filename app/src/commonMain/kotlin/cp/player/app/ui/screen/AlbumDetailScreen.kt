@@ -432,7 +432,7 @@ private fun AlbumDetailContent(
             isDownloaded = AppModel.isDownloaded(track.id),
             onDismiss = { optionsTarget = null },
             onPlay = {
-                playAt(allTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0))
+                playAt(filteredTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0))
                 optionsTarget = null
             },
             onToggleFavorite = {
