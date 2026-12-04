@@ -23,9 +23,13 @@ import java.util.logging.Logger
  * 桌面端播放引擎**输出模式**。
  *
  * ⚠️ 两个值都跑同一个 Rust FlickEngine（解码 / DSP / 输出全在引擎内），
- * 差别只在 WASAPI 的共享 / 独占这一层：
- * - [FLICK_STANDARD]：WASAPI Shared。经 Windows 会话混音器输出，能与其他应用共存（**默认**）；
- * - [FLICK_EXCLUSIVE]：WASAPI Exclusive。独占声卡与采样率，Bit-Perfect 直通（VIP 特权，需显式开启）。
+ * 差别只在 Windows 的 WASAPI 共享 / 独占这一层：
+ * - [FLICK_STANDARD]：共享输出。Windows = WASAPI Shared，经会话混音器；
+ *   macOS = CoreAudio，Linux = ALSA，均能与其它应用共存（**默认**）；
+ * - [FLICK_EXCLUSIVE]：WASAPI Exclusive。仅 Windows 存在，独占声卡与采样率，
+ *   Bit-Perfect 直通（VIP 特权，需显式开启）。
+ *
+ * macOS / Linux 上 [FLICK_EXCLUSIVE] 永远不会被选中（见 `resolveDesiredEngine`）。
  *
  * 「系统引擎」这个模式**不存在** —— 桌面端没有 rodio / 系统播放器回退路径，
  * 原生库缺失时是直接无输出（见 `NoopDesktopPlatformPlayer`）。
@@ -124,11 +128,12 @@ internal class DynamicDesktopPlatformPlayer(
 
     override val playbackSpeed: Float
         get() = if (drmActive) webViewDrmPlayer?.playbackSpeed ?: 1f else activePlayer.playbackSpeed
-    override val supportsGaplessQueue: Boolean get() = activePlayer.supportsGaplessQueue
+    override val supportsGaplessQueue: Boolean get() = !drmActive && activePlayer.supportsGaplessQueue
     private val _nativeTrackTransitions = MutableStateFlow<NativeTrackTransition?>(null)
     override val nativeTrackTransitions: StateFlow<NativeTrackTransition?> = _nativeTrackTransitions.asStateFlow()
-    override val supportsNativeCrossfade: Boolean get() = activePlayer.supportsNativeCrossfade
-    override val supportsSeekableRemoteStreams: Boolean get() = activePlayer.supportsSeekableRemoteStreams
+    override val supportsNativeCrossfade: Boolean get() = !drmActive && activePlayer.supportsNativeCrossfade
+    override val nativeCrossfadeReady: Boolean get() = !drmActive && activePlayer.nativeCrossfadeReady
+    override val supportsSeekableRemoteStreams: Boolean get() = !drmActive && activePlayer.supportsSeekableRemoteStreams
 
     /**
      * 桌面 DRM 由 WebView EME 路径承载，与当前 Flick 引擎无关；
@@ -190,6 +195,10 @@ internal class DynamicDesktopPlatformPlayer(
      *    就是这么来的。**用户没点过那个开关，就不该听到独占。**
      */
     private fun resolveDesiredEngine(): DesktopPlayerEngineType {
+        // WASAPI 独占只存在于 Windows。macOS / Linux 上即使配置里残留了
+        // KEY_WASAPI_EXCLUSIVE=true（例如从 Windows 同步过来的设置），也必须回到标准模式，
+        // 否则会创建一个永远不可能真正独占的播放器，并在 UI 里谎报独占。
+        if (!DesktopHiResEngine.isWindowsHost) return DesktopPlayerEngineType.FLICK_STANDARD
         val isVip = isVipUser || VipLicenseManager.isVipActive
         val wantsExclusive = preferredEngine?.let { it == DesktopPlayerEngineType.FLICK_EXCLUSIVE }
             ?: PlaybackSessionSettings.wasapiExclusive(storage)
@@ -220,9 +229,14 @@ internal class DynamicDesktopPlatformPlayer(
                 DesktopHiResPlatformPlayer(isExclusive = false)
             }
         } else {
+            val outputBackend = when {
+                DesktopHiResEngine.isWindowsHost -> "WASAPI Shared"
+                DesktopHiResEngine.isMacHost -> "CoreAudio Shared"
+                else -> "ALSA Shared"
+            }
             println("""
 ================================================================================
-[CPPlayer Engine Manager] ACTIVE: FlickEngine Standard Mode (WASAPI Shared)
+[CPPlayer Engine Manager] ACTIVE: FlickEngine Standard Mode ($outputBackend)
 [CPPlayer Engine Manager] System Mixer Friendly Output
 ================================================================================
             """.trimIndent())
@@ -435,4 +449,3 @@ private class NoopDesktopPlatformPlayer(val reason: String) : PlatformPlayer {
     override val audioEffectCapabilities: AudioEffectCapabilities = AudioEffectCapabilities.NONE
     override fun applyAudioEffect(config: AudioEffectConfig) {}
 }
-

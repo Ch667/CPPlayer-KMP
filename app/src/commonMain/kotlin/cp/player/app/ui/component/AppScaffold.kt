@@ -1,6 +1,7 @@
 package cp.player.app.ui.component
 
-import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -18,13 +19,32 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import cp.player.app.ui.theme.CpMotion
 import cp.player.app.ui.theme.LocalIsDarkTheme
 import cp.player.app.ui.theme.cpCardSurface
+
+/**
+ * 当前顶栏是否处于滚动收缩 / 吸顶态。
+ */
+internal val LocalTopBarCollapsed = compositionLocalOf { false }
+
+/**
+ * 顶栏圆形按钮及搜索胶囊的背景色：
+ * 统一走 [cpCardSurface] —— 浅色下吸顶顶栏已切为 `surfaceContainerLow`（T96），
+ * 纯白圆形按钮（T100）在展开与吸顶态下都能稳稳浮出，不再来回翻转颜色。
+ */
+@Composable
+internal fun cpTopBarButtonSurface(): Color = cpCardSurface()
 
 data class TopBarAction(
     val icon: @Composable () -> Unit,
@@ -42,20 +62,35 @@ data class TopBarAction(
 fun CpTopBarActionButton(
     action: TopBarAction,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    enabled: Boolean = true,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else cpTopBarButtonSurface(),
+        animationSpec = CpMotion.effects(),
+        label = "topBarActionContainer",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        animationSpec = CpMotion.effects(),
+        label = "topBarActionContent",
+    )
     FilledIconButton(
         onClick = action.onClick,
-        modifier = modifier.size(40.dp).cpPressScale(),
+        enabled = enabled,
+        interactionSource = interactionSource,
+        modifier = modifier.size(40.dp).cpPressScale(interactionSource),
         colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = cpCardSurface(),
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = containerColor,
+            contentColor = contentColor,
         ),
     ) {
         action.icon()
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppScaffold(
     title: @Composable () -> Unit,
@@ -72,6 +107,12 @@ fun AppScaffold(
     content: @Composable (PaddingValues) -> Unit
 ) {
     val actualScrollBehavior = scrollBehavior ?: TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val isTopBarCollapsed by remember(actualScrollBehavior) {
+        derivedStateOf {
+            actualScrollBehavior.state.collapsedFraction >= 0.65f ||
+                actualScrollBehavior.state.overlappedFraction > 0.01f
+        }
+    }
 
     // If topBarContainerColor is Unspecified or Transparent, make it match the unscrolled background
     // with 0 alpha. We intentionally avoid Color.Transparent (which is transparent black Color(0x00000000)),
@@ -83,26 +124,15 @@ fun AppScaffold(
         else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0f)
     }
 
-    val sharedScope = cp.player.app.ui.anim.LocalSharedTransitionScope.current
-    val navScope = cp.player.app.ui.anim.LocalNavAnimatedVisibilityScope.current
-    val topBarModifier = if (sharedScope != null && navScope != null && !LocalWindowChromeActive.current) {
-        with(sharedScope) {
-            Modifier.sharedBounds(
-                sharedContentState = rememberSharedContentState(key = "universal_app_scaffold_topbar"),
-                animatedVisibilityScope = navScope,
-            )
-        }
-    } else {
-        Modifier
-    }
-
     Scaffold(
         modifier = Modifier.nestedScroll(actualScrollBehavior.nestedScrollConnection),
         containerColor = containerColor,
         bottomBar = bottomBar,
         floatingActionButton = floatingActionButton,
         topBar = {
-            Box(topBarModifier) {
+            CompositionLocalProvider(LocalTopBarCollapsed provides isTopBarCollapsed) {
+                // 普通页转场由 NavDisplay 的 sharedAxisX 承担，不再对顶栏挂全局 sharedBounds，
+                // 避免每次 push/pop 都触发全树 SharedTransitionLayout Lookahead 两遍测量导致首帧卡顿。
                 LargeTopAppBar(
                     title = title,
                     navigationIcon = navigationIcon ?: {
@@ -132,7 +162,7 @@ fun AppScaffold(
                         scrolledContainerColor = if (LocalIsDarkTheme.current) {
                             MaterialTheme.colorScheme.surfaceContainer
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
+                            MaterialTheme.colorScheme.surfaceContainerLow
                         },
                     )
                 )

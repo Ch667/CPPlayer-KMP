@@ -89,7 +89,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,6 +129,9 @@ import cp.player.app.ui.theme.cpNestedSurface
 import cp.player.app.ui.theme.cpPageSurface
 import cp.player.app.ui.util.formatTimeMs
 import cp.player.app.ui.util.DesktopShell
+import cp.player.app.ui.util.LocalKeyboardSurfaceActive
+import cp.player.app.ui.util.PageRefreshRegistry
+import androidx.compose.ui.layout.onGloballyPositioned
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.PI
@@ -178,7 +184,7 @@ fun CpLinearProgress(
     progress: Float,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = cpNestedSurface(),
+    trackColor: Color = color.copy(alpha = 0.20f),
     animated: Boolean = true,
 ) {
     val safe = progress.coerceIn(0f, 1f)
@@ -208,7 +214,7 @@ fun CpLinearProgress(
 fun CpLinearProgressIndeterminate(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = cpNestedSurface(),
+    trackColor: Color = color.copy(alpha = 0.20f),
 ) {
     LinearProgressIndicator(
         modifier = modifier,
@@ -249,7 +255,7 @@ fun CpWavyProgress(
     progress: Float,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = cpNestedSurface(),
+    trackColor: Color = color.copy(alpha = 0.20f),
     animated: Boolean = true,
     waveFlowing: Boolean = false,
 ) {
@@ -271,7 +277,7 @@ fun CpWavyProgress(
         trackColor = trackColor,
         // 性能 A/B 探针：-Dcp.wave.probe=off 强制静止，量化流动波形对整个窗口
         // 逐帧重组/帧率的影响。默认保持原行为，验证完移除。
-        waveSpeed = if (waveFlowing && System.getProperty("cp.wave.probe") != "off") {
+        waveSpeed = if (waveFlowing && cp.player.core.util.platformProperty("cp.wave.probe") != "off") {
             CpWaveFlowSpeed
         } else {
             CpWaveStaticSpeed
@@ -392,7 +398,7 @@ fun CpWavyLine(
 fun CpWavyProgressIndeterminate(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = cpNestedSurface(),
+    trackColor: Color = color.copy(alpha = 0.20f),
 ) {
     LinearWavyProgressIndicator(
         modifier = modifier.height(16.dp),
@@ -444,7 +450,7 @@ fun CpCircularWavyProgress(
     progress: Float,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = cpNestedSurface(),
+    trackColor: Color = color.copy(alpha = 0.20f),
 ) {
     CircularWavyProgressIndicator(
         progress = { progress.coerceIn(0f, 1f) },
@@ -463,7 +469,7 @@ fun CpCircularWavyProgress(
 fun CpCircularWavyProgressIndeterminate(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = cpNestedSurface(),
+    trackColor: Color = color.copy(alpha = 0.20f),
 ) {
     CircularWavyProgressIndicator(
         modifier = modifier,
@@ -502,7 +508,7 @@ fun CpSeekBar(
     enabled: Boolean = true,
     waveFlowing: Boolean = true,
     color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = cpNestedSurface(),
+    trackColor: Color = color.copy(alpha = 0.22f),
     thumbColor: Color = MaterialTheme.colorScheme.primary,
     /**
      * 曲目标识。变化时清掉「松手保持」的目标 —— 换歌后位置跳回 0，不清的话滑条会
@@ -1001,6 +1007,51 @@ fun CpExpressiveArtwork(
         }
     }
     Box(modifier.clip(shape), content = content)
+}
+
+/**
+ * 歌单封面形变容器：常态保持 12dp 圆角矩形（[MaterialTheme.shapes.medium]），
+ * 作为当前播放源激活时形变为 M3E 的九瓣波浪轮廓（[MaterialShapes.Cookie9Sided]）。
+ */
+@Composable
+fun CpMorphingPlaylistCover(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    idleShape: Shape = MaterialTheme.shapes.medium,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val morph = remember { Morph(MaterialShapes.Square, MaterialShapes.Cookie9Sided) }
+    val fraction by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = CpMotion.spatial(),
+        label = "playlistCoverMorph",
+    )
+    val morphedShape = remember(morph, fraction, idleShape) {
+        if (fraction <= 0.005f) {
+            idleShape
+        } else {
+            object : Shape {
+                override fun createOutline(
+                    size: Size,
+                    layoutDirection: LayoutDirection,
+                    density: Density,
+                ): Outline {
+                    val path = morph.toPath(fraction, Path())
+                    val bounds = path.getBounds()
+                    if (bounds.width > 0f && bounds.height > 0f) {
+                        path.transform(
+                            Matrix().apply {
+                                scale(size.width / bounds.width, size.height / bounds.height)
+                                translate(-bounds.left, -bounds.top)
+                            },
+                        )
+                    }
+                    return Outline.Generic(path)
+                }
+            }
+        }
+    }
+    Box(modifier.clip(morphedShape), content = content)
 }
 
 /**
@@ -1763,15 +1814,21 @@ fun Modifier.cpPressScale(
 /**
  * 具有 M3 Expressive 弹性缩放与 Ripple 交互的便捷点击修饰符。
  * 内部自动保持交互状态与硬件加速缩放对齐。
+ *
+ * @param shape 当前容器形状；非空时先把 ripple 裁到该形状，圆角容器上不会露出方角涟漪。
  */
 @Composable
 fun Modifier.cpBounceClickable(
     pressedScale: Float = 0.97f,
+    shape: Shape? = null,
     onClick: () -> Unit,
 ): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
     return this
         .cpPressScale(interactionSource, pressedScale)
+        // M3 的 bounded ripple 只按矩形裁剪：不先 clip，圆角容器上会露出方角涟漪。
+        // shape 传「当前容器形状」（含动画中的圆角），涟漪就和可见圆角完全一致。
+        .then(if (shape != null) Modifier.clip(shape) else Modifier)
         .clickable(
             interactionSource = interactionSource,
             indication = androidx.compose.material3.ripple(),
@@ -1812,11 +1869,32 @@ fun CpRefreshablePage(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val surfaceActive = LocalKeyboardSurfaceActive.current
+    val currentOnRefresh by rememberUpdatedState(onRefresh)
+    var isLaidOut by remember { mutableStateOf(false) }
+    val refreshEntry = remember {
+        PageRefreshRegistry.Entry(
+            surfaceActive = surfaceActive,
+            isVisibleAndLaidOut = isLaidOut,
+            onRefresh = { currentOnRefresh() },
+        )
+    }
+    SideEffect {
+        refreshEntry.surfaceActive = surfaceActive
+        refreshEntry.isVisibleAndLaidOut = isLaidOut
+    }
+    DisposableEffect(refreshEntry) {
+        PageRefreshRegistry.register(refreshEntry)
+        onDispose { PageRefreshRegistry.unregister(refreshEntry) }
+    }
+    val trackedModifier = modifier.onGloballyPositioned { coords ->
+        isLaidOut = coords.isAttached && coords.size.width > 0 && coords.size.height > 0
+    }
     if (cp.player.app.platform.isAndroidPlatform()) {
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
-            modifier = modifier,
+            modifier = trackedModifier,
         ) {
             content()
         }
@@ -1832,6 +1910,6 @@ fun CpRefreshablePage(
                 add(CpContextMenuItem(refresh, Icons.Filled.Refresh, onClick = onRefresh))
             }
         }
-        CpContextMenu(items = menuItems, modifier = modifier, passive = true, content = content)
+        CpContextMenu(items = menuItems, modifier = trackedModifier, passive = true, content = content)
     }
 }

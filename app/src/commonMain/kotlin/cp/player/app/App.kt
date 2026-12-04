@@ -6,20 +6,14 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import kotlin.math.roundToInt
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateDpAsState
@@ -53,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -61,6 +56,7 @@ import cp.player.app.ui.navigation.PageStack
 import cp.player.app.ui.navigation.RouteDisplay
 import cp.player.app.ui.navigation.rememberPageStack
 import cp.player.app.ui.anim.CoverFlightHost
+import cp.player.app.ui.anim.ParabolicFlightHost
 import cp.player.app.presentation.navigation.AppRoute
 import cp.player.app.ui.component.CpTitleBarHeight
 import cp.player.app.ui.component.MiniPlayer
@@ -148,8 +144,33 @@ fun App(
 
     AppTheme {
         val s = cpStrings()
+        val hardwareKeyboardConnected by cp.player.app.platform.hardwareKeyboardConnectedChanges()
+            .collectAsState(initial = cp.player.app.platform.isHardwareKeyboardConnected())
+        val latestHardwareKeyboard by androidx.compose.runtime.rememberUpdatedState(hardwareKeyboardConnected)
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            cp.player.app.shortcut.AndroidShortcutBridge.onKeyEvent = { keyEvent ->
+                cp.player.app.shortcut.dispatchAppShortcut(keyEvent, hasHardwareKeyboard = latestHardwareKeyboard)
+            }
+            onDispose {
+                cp.player.app.shortcut.AndroidShortcutBridge.onKeyEvent = null
+            }
+        }
+        CompositionLocalProvider(
+            cp.player.app.ui.util.LocalHardwareKeyboardConnected provides hardwareKeyboardConnected,
+        ) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onKeyEvent { keyEvent ->
+                    if (cp.player.app.platform.isAndroidPlatform()) {
+                        cp.player.app.shortcut.dispatchAppShortcut(
+                            event = keyEvent,
+                            hasHardwareKeyboard = hardwareKeyboardConnected,
+                        )
+                    } else {
+                        false
+                    }
+                },
             // 整窗底板走「页面层」而不是 `background`：后者与卡片只差 1~2 个 tone，
             // 浅色下卡片会糊在页面上。层级定义见 `cpPageSurface`。
             color = cp.player.app.ui.theme.cpPageSurface(),
@@ -289,6 +310,45 @@ fun App(
                     }
                 }
 
+                val togglePlayerFromShortcut = cp.player.app.ui.util.DesktopShell.togglePlayerFromShortcut
+                LaunchedEffect(togglePlayerFromShortcut, initialized) {
+                    if (togglePlayerFromShortcut) {
+                        cp.player.app.ui.util.DesktopShell.togglePlayerFromShortcut = false
+                        if (initialized) playerOverlay.toggle()
+                    }
+                }
+
+                val openSearchFromShortcut = cp.player.app.ui.util.DesktopShell.openSearchFromShortcut
+                LaunchedEffect(openSearchFromShortcut) {
+                    if (openSearchFromShortcut) {
+                        cp.player.app.ui.util.DesktopShell.openSearchFromShortcut = false
+                        playerOverlay.closeImmediately()
+                        navigator.popToMainShell()
+                        cp.player.app.ui.util.DesktopShell.openSearchRequested = true
+                    }
+                }
+
+                val openDownloadsFromShortcut = cp.player.app.ui.util.DesktopShell.openDownloadsFromShortcut
+                LaunchedEffect(openDownloadsFromShortcut) {
+                    if (openDownloadsFromShortcut) {
+                        cp.player.app.ui.util.DesktopShell.openDownloadsFromShortcut = false
+                        playerOverlay.closeImmediately()
+                        navigator.popToMainShell()
+                        cp.player.app.ui.util.DesktopShell.downloadsRequested = true
+                    }
+                }
+
+                val switchTabIndexFromShortcut = cp.player.app.ui.util.DesktopShell.switchTabIndexFromShortcut
+                LaunchedEffect(switchTabIndexFromShortcut) {
+                    val idx = switchTabIndexFromShortcut
+                    if (idx != null) {
+                        cp.player.app.ui.util.DesktopShell.switchTabIndexFromShortcut = null
+                        playerOverlay.closeImmediately()
+                        navigator.popToMainShell()
+                        cp.player.app.ui.util.DesktopShell.requestedTabIndex = idx
+                    }
+                }
+
                 // 把「窗口是否够宽」发布给**整棵 Navigator**。
                 // 必须在这里 provide 一次：MainScreen 内部也 provide 了同一个 local，
                 // 但 push 出去的路由页与 MainScreen 是 Navigator 里的兄弟节点，拿不到它，
@@ -350,7 +410,9 @@ fun App(
                                 ) {
                                     val isDesktopExpanded = cp.player.app.ui.component.LocalIsExpanded.current
                                     val isDesktop = isDesktopExpanded || titleBar != null
-                                    val predictiveBackEnabled by AppModel.predictiveBackEnabledFlow.collectAsState()
+                                    val predictiveBackSetting by AppModel.predictiveBackEnabledFlow.collectAsState()
+                                    val predictiveBackEnabled =
+                                        cp.player.app.platform.isPredictiveBackSupported() && predictiveBackSetting
                                     val overlayCoverageState = remember { mutableFloatStateOf(0f) }
                                     val desktopPlayerMotion = isDesktopExpanded && !cp.player.app.platform.isAndroidPlatform()
                                     val playerTransition = cp.player.app.ui.navigation.rememberPlayerOverlayTransition(
@@ -385,6 +447,7 @@ fun App(
                                                     ) {
                                                         CompositionLocalProvider(
                                                             cp.player.app.ui.anim.LocalNavAnimatedVisibilityScope provides this,
+                                                            cp.player.app.ui.util.LocalKeyboardSurfaceActive provides playerOverlay.isVisibleOnScreen,
                                                         ) {
                                                             independentPlayerPage.Content()
                                                         }
@@ -410,6 +473,9 @@ fun App(
                                                             }
                                                         },
                                                 ) {
+                                                    CompositionLocalProvider(
+                                                        cp.player.app.ui.util.LocalKeyboardSurfaceActive provides !playerOverlay.isVisibleOnScreen,
+                                                    ) {
                                                     RouteDisplay(
                                                         stack = navigator,
                                                         backEnabled = !playerOverlay.isVisibleOnScreen,
@@ -437,25 +503,7 @@ fun App(
                                                             }
                                                         },
                                                         predictiveTransition = { _, _, swipeEdge ->
-                                                            val edgeSign = if (swipeEdge == androidx.navigationevent.NavigationEvent.EDGE_RIGHT) -1f else 1f
-                                                            val enter = scaleIn(
-                                                                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                                                                initialScale = 0.96f,
-                                                            ) + slideInHorizontally(
-                                                                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                                                            ) { -(it * 0.06f * edgeSign).roundToInt() } +
-                                                                fadeIn(tween(260, easing = FastOutSlowInEasing), initialAlpha = 0.72f)
-                                                            val exit = scaleOut(
-                                                                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                                                                targetScale = 0.90f,
-                                                                transformOrigin = if (edgeSign > 0f) TransformOrigin(0.82f, 0.5f) else TransformOrigin(0.18f, 0.5f),
-                                                            ) + slideOutHorizontally(
-                                                                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                                                            ) { (it * 0.14f * edgeSign).roundToInt() } +
-                                                                fadeOut(tween(260, easing = FastOutSlowInEasing), targetAlpha = 0.35f)
-                                                            (enter togetherWith exit).apply {
-                                                                targetContentZIndex = -1f
-                                                            }
+                                                            cp.player.app.ui.navigation.cpPredictivePopTransition(swipeEdge)
                                                         },
                                                         content = { screen ->
                                                             CompositionLocalProvider(
@@ -465,6 +513,7 @@ fun App(
                                                             }
                                                         },
                                                     )
+                                                    }
                                                     // 播放页背景压暗遮罩（只读 FloatState 在 Draw 阶段绘制，0 重组）
                                                     if (!desktopPlayerMotion) {
                                                         Box(
@@ -507,10 +556,13 @@ fun App(
 
                         // 封面飞行器：压在整窗最顶层（页面、MiniPlayer 与桌面标题栏之上最后绘制）。
                         CoverFlightHost()
+                        // 抛物线动作反馈：与封面飞行器同层，压在页面与 MiniPlayer 之上。
+                        ParabolicFlightHost()
                     }
                 }
             }
             AppUpdateHost()
+        }
         }
     }
 }
@@ -590,14 +642,29 @@ private fun SharedTransitionScope.GlobalMiniPlayerHost(
     var barHeightPx by remember { mutableIntStateOf(0) }
     val expanded = cp.player.app.ui.component.LocalIsExpanded.current
     val isTablet = cp.player.app.ui.component.isTabletLayout()
+    // 桌面侧栏把宽度发布到 DesktopShell：MiniPlayer 绘制在页面之上且横跨整窗，
+    // 不按侧栏宽度内缩就会压住 rail 底部的歌单与设置项。
+    val sidebarWidthPx = cp.player.app.ui.util.DesktopShell.sidebarOccupiedWidthPx
+    val rawSidebarInset = if (expanded && !isTablet && sidebarWidthPx > 0f) {
+        with(density) { sidebarWidthPx.toDp() }
+    } else 0.dp
+    val sidebarInset by animateDpAsState(
+        targetValue = rawSidebarInset,
+        animationSpec = cp.player.app.ui.theme.CpMotion.spatial(),
+        label = "miniPlayerSidebarInset",
+    )
     val bottomBarVisiblePx = cp.player.app.ui.util.DesktopShell.miniPlayerBottomBarVisiblePx
     val navigationBarInsets = WindowInsets.navigationBars.asPaddingValues()
     val navigationBarInset = navigationBarInsets.calculateBottomPadding().coerceAtLeast(0.dp)
     val navigationBarEndInset = navigationBarInsets.calculateEndPadding(LocalLayoutDirection.current).coerceAtLeast(0.dp)
     val isBottomBarShowing = mainScreenVisible && !isTablet && (if (bottomBarVisiblePx >= 0f) with(density) { bottomBarVisiblePx.toDp() } > 36.dp else true)
     val targetBottomGap = when {
-        isTablet -> maxOf(if (mainScreenVisible) 20.dp else 16.dp, navigationBarInset + 12.dp)
-        mainScreenVisible && expanded -> 24.dp
+        // 平板右下角悬浮小窗：可见卡片下缘距内容底边 = gap + 卡片内边距 4dp = 16dp，
+        // 与左右各 16dp 外边距一致（与手机悬浮胶囊同一套等距原则）。
+        isTablet -> maxOf(12.dp, navigationBarInset + 12.dp)
+        // 桌面主屏没有底栏，只有侧栏：把迷你条压到贴近窗口底边（gap 12dp + 卡片内边距 4dp
+        // = 可见下缘 16dp）。旧值 24dp 让条悬在半空；侧栏占用宽度由 start 方向的 sidebarInset 让位。
+        mainScreenVisible && expanded -> 12.dp
         mainScreenVisible -> {
             val barDp = if (bottomBarVisiblePx >= 0f) {
                 with(density) { bottomBarVisiblePx.toDp() }
@@ -641,6 +708,7 @@ private fun SharedTransitionScope.GlobalMiniPlayerHost(
                 modifier = Modifier
                     .align(if (isTablet) Alignment.BottomEnd else Alignment.BottomCenter)
                     .padding(
+                        start = sidebarInset.coerceAtLeast(0.dp),
                         end = if (isTablet) navigationBarEndInset else 0.dp,
                         bottom = safeBottomGap,
                     ),
@@ -679,16 +747,18 @@ private fun SharedTransitionScope.GlobalMiniPlayerBar(
     ) {
         val animScope = this
         with(this@GlobalMiniPlayerBar) {
-            MiniPlayer(
-                state = playbackState,
-                animatedVisibilityScope = animScope,
-                isDockedToBottomBar = isDockedToBottomBar,
-                onClick = onClick,
-                onTogglePlay = AppModel.playback::togglePlayPause,
-                onSkipPrev = AppModel.playback::skipPrevious,
-                onSkipNext = AppModel.playback::skipNext,
-                modifier = Modifier.onSizeChanged { onBarHeight(it.height) },
-            )
+            cp.player.app.ui.theme.MiniPlayerCoverThemeHost {
+                MiniPlayer(
+                    state = playbackState,
+                    animatedVisibilityScope = animScope,
+                    isDockedToBottomBar = isDockedToBottomBar,
+                    onClick = onClick,
+                    onTogglePlay = AppModel.playback::togglePlayPause,
+                    onSkipPrev = AppModel.playback::skipPrevious,
+                    onSkipNext = AppModel.playback::skipNext,
+                    modifier = Modifier.onSizeChanged { onBarHeight(it.height) },
+                )
+            }
         }
     }
 }

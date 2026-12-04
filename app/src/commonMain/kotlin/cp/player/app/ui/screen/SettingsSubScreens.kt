@@ -58,6 +58,8 @@ import cp.player.app.ui.model.isCustomSongCacheCapacity
 import cp.player.app.ui.model.songCacheCapacityIndex
 import cp.player.app.ui.util.formatBytes
 import cp.player.app.ui.theme.ColorSource
+import cp.player.app.ui.theme.FluidBackgroundStyle
+import cp.player.app.ui.theme.PlayerCoverScope
 import cp.player.app.ui.theme.ThemeMode
 import cp.player.app.ui.theme.description
 import cp.player.app.ui.theme.displayName
@@ -76,11 +78,13 @@ class AppearanceSettingsScreen(
         val s = cpStrings()
         val themeMode by AppModel.themeModeFlow.collectAsState()
         val colorSource by AppModel.colorSourceFlow.collectAsState()
+        val playerCoverScope by AppModel.playerCoverScopeFlow.collectAsState()
         val pureBlack by AppModel.pureBlackFlow.collectAsState()
         val bottomBarAutoHide by AppModel.bottomBarAutoHideFlow.collectAsState()
         val predictiveBackEnabled by AppModel.predictiveBackEnabledFlow.collectAsState()
         val coverFlightAnimation by AppModel.coverFlightAnimationFlow.collectAsState()
         val fluidBackground by AppModel.fluidBackgroundFlow.collectAsState()
+        val fluidBackgroundStyle by AppModel.fluidBackgroundStyleFlow.collectAsState()
         val fluidBackgroundDarkOverlay by AppModel.fluidBackgroundDarkOverlayFlow.collectAsState()
         val fluidBackgroundFps by AppModel.fluidBackgroundFpsFlow.collectAsState()
         val fluidFpsOptions = listOf(15, 30, 60)
@@ -117,7 +121,7 @@ class AppearanceSettingsScreen(
                         },
                         modifier = Modifier.settingsSearchTarget("appearance_theme_mode", targetSettingId),
                         index = 0,
-                        total = 3,
+                        total = 4,
                     )
                     SettingsSegmentedItem(
                         title = s.appearance.colorSource,
@@ -129,7 +133,19 @@ class AppearanceSettingsScreen(
                         },
                         modifier = Modifier.settingsSearchTarget("appearance_color_source", targetSettingId),
                         index = 1,
-                        total = 3,
+                        total = 4,
+                    )
+                    SettingsSegmentedItem(
+                        title = s.appearance.playerCoverScope,
+                        subtitle = playerCoverScope.displayName(s),
+                        options = PlayerCoverScope.entries.map { it.displayName(s) },
+                        selectedIndex = PlayerCoverScope.entries.indexOf(playerCoverScope).coerceAtLeast(0),
+                        onSelect = { index ->
+                            PlayerCoverScope.entries.getOrNull(index)?.let(AppModel::setPlayerCoverScope)
+                        },
+                        modifier = Modifier.settingsSearchTarget("appearance_player_cover_scope", targetSettingId),
+                        index = 2,
+                        total = 4,
                     )
                     SettingsSwitchItem(
                         title = s.appearance.pureBlack,
@@ -137,10 +153,11 @@ class AppearanceSettingsScreen(
                         checked = pureBlack,
                         onCheckedChange = AppModel::setPureBlack,
                         modifier = Modifier.settingsSearchTarget("appearance_pure_black", targetSettingId),
-                        index = 2,
-                        total = 3,
+                        index = 3,
+                        total = 4,
                     )
                 }
+                SettingsNote(s.appearance.playerCoverScopeNote)
 
                 // 2. 界面语言
                 val currentLanguage by AppModel.appLanguageFlow.collectAsState()
@@ -148,7 +165,10 @@ class AppearanceSettingsScreen(
                 SettingsSection(s.language.screenTitle) {
                     SettingsSegmentedItem(
                         title = s.language.screenTitle,
-                        subtitle = currentLanguage.displayName(s) + " · " + currentLanguage.displayNote(s),
+                        subtitle = listOfNotNull(
+                            currentLanguage.displayName(s),
+                            currentLanguage.displayNote(s),
+                        ).joinToString(" · "),
                         options = languageOptions.map { it.displayName(s) },
                         selectedIndex = languageOptions.indexOf(currentLanguage).coerceAtLeast(0),
                         onSelect = { index ->
@@ -163,7 +183,7 @@ class AppearanceSettingsScreen(
                 // 3. 界面与交互动效
                 SettingsSection(s.appearance.sectionMotion) {
                     val isAndroid = cp.player.app.platform.isAndroidPlatform()
-                    val motionTotal = if (isAndroid) 6 else 5
+                    val motionTotal = if (isAndroid) 7 else 6
                     SettingsSwitchItem(
                         title = s.appearance.coverFlight,
                         modifier = Modifier.settingsSearchTarget("appearance_cover_flight", targetSettingId),
@@ -183,6 +203,19 @@ class AppearanceSettingsScreen(
                         total = motionTotal,
                     )
                     SettingsSegmentedItem(
+                        title = s.appearance.fluidBackgroundStyle,
+                        modifier = Modifier.settingsSearchTarget("appearance_fluid_background_style", targetSettingId),
+                        subtitle = s.appearance.fluidBackgroundStyleNote,
+                        options = listOf(s.appearance.fluidBackgroundStyleClassic, s.appearance.fluidBackgroundStyleFrosted),
+                        selectedIndex = FluidBackgroundStyle.entries.indexOf(fluidBackgroundStyle),
+                        onSelect = { index ->
+                            FluidBackgroundStyle.entries.getOrNull(index)?.let(AppModel::setFluidBackgroundStyle)
+                        },
+                        enabled = fluidBackground,
+                        index = 2,
+                        total = motionTotal,
+                    )
+                    SettingsSegmentedItem(
                         title = s.appearance.fluidBackgroundFps,
                         modifier = Modifier.settingsSearchTarget("appearance_fluid_background_fps", targetSettingId),
                         subtitle = s.appearance.fluidBackgroundFpsNote,
@@ -192,7 +225,7 @@ class AppearanceSettingsScreen(
                             fluidFpsOptions.getOrNull(index)?.let(AppModel::setFluidBackgroundFps)
                         },
                         enabled = fluidBackground,
-                        index = 2,
+                        index = 3,
                         total = motionTotal,
                     )
                     SettingsSwitchItem(
@@ -202,7 +235,7 @@ class AppearanceSettingsScreen(
                         checked = fluidBackgroundDarkOverlay,
                         onCheckedChange = AppModel::setFluidBackgroundDarkOverlay,
                         enabled = fluidBackground,
-                        index = 3,
+                        index = 4,
                         total = motionTotal,
                     )
                     SettingsSwitchItem(
@@ -211,17 +244,23 @@ class AppearanceSettingsScreen(
                         subtitle = s.appearance.autoHideBottomBarNote,
                         checked = bottomBarAutoHide,
                         onCheckedChange = AppModel::setBottomBarAutoHide,
-                        index = 4,
+                        index = 5,
                         total = motionTotal,
                     )
                     if (isAndroid) {
+                        val predictiveBackSupported = cp.player.app.platform.isPredictiveBackSupported()
                         SettingsSwitchItem(
                             title = s.appearance.predictiveBack,
                             modifier = Modifier.settingsSearchTarget("appearance_predictive_back", targetSettingId),
-                            subtitle = s.appearance.predictiveBackNote,
-                            checked = predictiveBackEnabled,
+                            subtitle = if (predictiveBackSupported) {
+                                s.appearance.predictiveBackNote
+                            } else {
+                                s.appearance.predictiveBackUnsupportedNote
+                            },
+                            checked = predictiveBackEnabled && predictiveBackSupported,
+                            enabled = predictiveBackSupported,
                             onCheckedChange = AppModel::setPredictiveBackEnabled,
-                            index = 5,
+                            index = 6,
                             total = motionTotal,
                         )
                     }
@@ -229,6 +268,10 @@ class AppearanceSettingsScreen(
 
                 // 3. 内容与列表呈现
                 SettingsSection(s.appearance.sectionContent) {
+                    val songSwipeActions by AppModel.songItemSwipeActionsFlow.collectAsState()
+                    val showSwipeSetting = cp.player.app.platform.isAndroidPlatform() ||
+                        cp.player.app.ui.util.DesktopShell.isMobileMode
+                    val contentTotal = if (showSwipeSetting) 2 else 1
                     SettingsSwitchItem(
                         title = s.appearance.showSongAlbum,
                         modifier = Modifier.settingsSearchTarget("appearance_show_song_album", targetSettingId),
@@ -236,8 +279,19 @@ class AppearanceSettingsScreen(
                         checked = showSongAlbum,
                         onCheckedChange = AppModel::setShowSongAlbum,
                         index = 0,
-                        total = 1,
+                        total = contentTotal,
                     )
+                    if (showSwipeSetting) {
+                        SettingsSwitchItem(
+                            title = s.appearance.songSwipeActions,
+                            modifier = Modifier.settingsSearchTarget("appearance_song_swipe_actions", targetSettingId),
+                            subtitle = s.appearance.songSwipeActionsNote,
+                            checked = songSwipeActions,
+                            onCheckedChange = AppModel::setSongItemSwipeActions,
+                            index = 1,
+                            total = contentTotal,
+                        )
+                    }
                 }
 
                 // 4. 播放界面与歌词选项（Android 端展示手机播放器样式与偏好，桌面端展示桌面端可调整的歌词选项）

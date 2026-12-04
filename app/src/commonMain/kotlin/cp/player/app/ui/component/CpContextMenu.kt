@@ -1,5 +1,9 @@
 package cp.player.app.ui.component
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import cp.player.app.ui.theme.cpElevatedSurface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import cp.player.app.i18n.cpStrings
+import cp.player.app.ui.anim.ParabolicFlight
+import cp.player.app.ui.theme.CpMotion
 import kotlin.math.roundToInt
 
 /**
@@ -105,6 +113,11 @@ fun CpContextMenu(
 ) {
     val currentItems by rememberUpdatedState(items)
     var showAt by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    val visibleState = remember { MutableTransitionState(false) }
+    val dismissMenu = { visibleState.targetState = false }
+    LaunchedEffect(visibleState.currentState, visibleState.targetState) {
+        if (!visibleState.currentState && !visibleState.targetState) showAt = null
+    }
 
     Box(
         modifier.pointerInput(Unit) {
@@ -138,7 +151,10 @@ fun CpContextMenu(
                         event.type == PointerEventType.Release &&
                             !event.buttons.isSecondaryPressed &&
                             pressAt != null -> {
-                            if (currentItems != null) showAt = pressAt
+                            if (currentItems != null) {
+                                showAt = pressAt
+                                visibleState.targetState = true
+                            }
                             pressAt = null
                         }
                         // 右键按下后又拖出了别的手势（滚动取消等），别把过期坐标留给下次释放。
@@ -159,16 +175,22 @@ fun CpContextMenu(
             }
             Popup(
                 popupPositionProvider = positionProvider,
-                onDismissRequest = { showAt = null },
+                onDismissRequest = dismissMenu,
                 // clippingEnabled = true：确保右键菜单完全被约束在宿主软件窗口内，
                 // 结合 CpContextMenuPositionProvider 的动态翻转与安全边距钳制，
                 // 彻底杜绝菜单穿出到系统桌面或被边缘截断的问题。
                 properties = PopupProperties(focusable = true, clippingEnabled = true),
             ) {
-                CpContextMenuPanel(
-                    items = currentItems.orEmpty(),
-                    onDismiss = { showAt = null },
-                )
+                AnimatedVisibility(
+                    visibleState = visibleState,
+                    enter = fadeIn(CpMotion.effectsFast()),
+                    exit = fadeOut(CpMotion.effectsFast()),
+                ) {
+                    CpContextMenuPanel(
+                        items = currentItems.orEmpty(),
+                        onDismiss = dismissMenu,
+                    )
+                }
             }
         }
     }
@@ -255,6 +277,8 @@ private fun CpContextMenuBottomSheet(
     items: List<CpContextMenuItem>,
     onDismiss: () -> Unit,
 ) {
+    val s = cpStrings()
+    val feedback = rememberSheetFeedback(onDismiss)
     LegacyModalBottomSheet(
         onDismissRequest = onDismiss,
     ) {
@@ -280,6 +304,15 @@ private fun CpContextMenuBottomSheet(
                     item.isSelected -> MaterialTheme.colorScheme.primary
                     else -> MaterialTheme.colorScheme.onSurface
                 }
+                val flightKind = when (item.label) {
+                    s.library.addToQueue -> ParabolicFlight.Kind.ADD_TO_QUEUE
+                    s.library.playNext, s.contextMenu.playNext -> ParabolicFlight.Kind.PLAY_NEXT
+                    else -> null
+                }
+                val feedbackMessage = when (item.label) {
+                    s.library.addToQueue -> s.library.queuedToPlay
+                    else -> item.label
+                }
                 Row(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
@@ -291,8 +324,9 @@ private fun CpContextMenuBottomSheet(
                             }
                         )
                         .clickable(enabled = item.enabled) {
-                            onDismiss()
-                            item.onClick()
+                            // 弹层内的动作统一用宿主底部起点，避免 Popup 局部坐标串到主窗口左上角。
+                            if (flightKind != null) ParabolicFlight.launchFromSheet(flightKind, null)
+                            feedback.run(feedbackMessage, { item.onClick() }, true)
                         }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),

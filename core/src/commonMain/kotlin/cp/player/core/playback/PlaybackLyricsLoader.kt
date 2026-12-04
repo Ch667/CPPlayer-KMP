@@ -34,24 +34,14 @@ internal class PlaybackLyricsLoader(
         set(value) {
             if (field != value) {
                 field = value
-                synchronized(lyricsCache) { lyricsCache.clear() }
+                cp.player.core.util.platformSynchronized(lyricsCache) { lyricsCache.clear() }
             }
         }
 
-    private val lyricsCache = object : LinkedHashMap<String, Pair<LyricsState, LyricsInfo?>>(
-        /* initialCapacity = */ 6, /* loadFactor = */ 0.75f, /* accessOrder = */ true,
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<LyricsState, LyricsInfo?>>): Boolean =
-            size > 6
-    }
+    private val lyricsCache = cp.player.core.util.LruMap<String, Pair<LyricsState, LyricsInfo?>>(6)
 
     private val karaokeCacheMutex = Mutex()
-    private val karaokeCache = object : LinkedHashMap<String, List<SyncedLyricLine>>(
-        /* initialCapacity = */ 4, /* loadFactor = */ 0.75f, /* accessOrder = */ true,
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<SyncedLyricLine>>): Boolean =
-            size > 4
-    }
+    private val karaokeCache = cp.player.core.util.LruMap<String, List<SyncedLyricLine>>(4)
 
     /**
      * 为指定曲目获取歌词与格式元信息。
@@ -60,14 +50,14 @@ internal class PlaybackLyricsLoader(
         mediaId: String,
         summary: TrackSummary?,
     ): Pair<LyricsState, LyricsInfo?> {
-        synchronized(lyricsCache) {
+        cp.player.core.util.platformSynchronized(lyricsCache) {
             lyricsCache[mediaId]?.let { return it }
         }
         val id = CPMediaId.parse(mediaId)
         val outcome = fetchLyricsForInternal(id, summary)
         val finalResult = applySmartKaraokeIfEnabled(outcome)
         if (finalResult.first is LyricsState.Success) {
-            synchronized(lyricsCache) {
+            cp.player.core.util.platformSynchronized(lyricsCache) {
                 lyricsCache[mediaId] = finalResult
             }
         }
@@ -75,7 +65,7 @@ internal class PlaybackLyricsLoader(
     }
 
     fun clearLyricsCache(mediaId: String? = null) {
-        synchronized(lyricsCache) {
+        cp.player.core.util.platformSynchronized(lyricsCache) {
             if (mediaId == null) {
                 lyricsCache.clear()
             } else {
@@ -86,7 +76,7 @@ internal class PlaybackLyricsLoader(
 
     /** 仅保留当前正在播放的 [activeMediaId] 歌词，裁剪其余缓存条目以压缩常驻存活集。 */
     suspend fun trimCaches(activeMediaId: String? = null) {
-        synchronized(lyricsCache) {
+        cp.player.core.util.platformSynchronized(lyricsCache) {
             if (activeMediaId == null) {
                 lyricsCache.clear()
             } else {
@@ -96,9 +86,7 @@ internal class PlaybackLyricsLoader(
             }
         }
         karaokeCacheMutex.withLock {
-            while (karaokeCache.size > 1) {
-                karaokeCache.remove(karaokeCache.keys.first())
-            }
+            karaokeCache.trimTo(1)
         }
     }
 

@@ -4,6 +4,7 @@ import cp.player.app.ui.component.CpText
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -15,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -82,11 +84,15 @@ import androidx.compose.material3.ripple
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import cp.player.app.ui.theme.cpCardSurface
+import cp.player.app.ui.theme.cpElevatedSurface
 import cp.player.app.ui.theme.cpNestedSurface
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -103,6 +109,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -120,6 +127,10 @@ import coil3.compose.AsyncImage
 import cp.player.app.i18n.cpStrings
 import cp.player.app.platform.isAndroidPlatform
 import cp.player.app.ui.util.DesktopShell
+import cp.player.app.ui.util.LocalKeyboardSurfaceActive
+import cp.player.app.ui.util.PagePagerRegistry
+import cp.player.app.ui.util.PagerStepDirection
+import cp.player.app.ui.util.QueueToggleRegistry
 import cp.player.app.AppModel
 import cp.player.app.presentation.navigation.AppRoute
 import cp.player.app.ui.anim.LocalNavAnimatedVisibilityScope
@@ -135,7 +146,6 @@ import cp.player.app.ui.component.cpFluidBackground
 import cp.player.app.ui.component.shouldPauseFluidBackgroundDuringNavigation
 import cp.player.app.ui.component.desktopPagerMouseControl
 import cp.player.app.ui.component.PlayerMoreSheets
-import cp.player.app.ui.component.PlayerSectionTabs
 import cp.player.app.ui.component.ModernPlayerScreenContent
 import cp.player.app.ui.component.ProviderFeatureGate
 import cp.player.app.ui.component.QueueBottomSheet
@@ -297,6 +307,8 @@ class PlayerScreen : RoutePage {
                     state = effectiveState,
                     positionFlow = positionFlow,
                     initialPositionMs = initialPositionMs,
+                    volume = effectiveState.volume,
+                    onVolumeChange = controller::setVolume,
                     onBack = onClosePlayer,
                     onTogglePlay = controller::togglePlayPause,
                     onSeek = controller::seekTo,
@@ -477,7 +489,13 @@ fun androidx.compose.animation.SharedTransitionScope.PlayerScreenContent(
     // 宿主与动作实现是共享组件 PlayerMoreSheets（本页末尾挂载；桌面播放页
     // DesktopPlayerScreen 同款复用）—— 两套布局互斥切换，各持一份状态。
     var showQueueSheet by remember { mutableStateOf(false) }
-    var showTranslation by remember { mutableStateOf(true) }
+    val playerConfig by AppModel.mobilePlayerCustomConfigFlow.collectAsState()
+    var showTranslation by remember(playerConfig.showTranslation) { mutableStateOf(playerConfig.showTranslation) }
+    val toggleTranslation: () -> Unit = {
+        val next = !showTranslation
+        showTranslation = next
+        AppModel.updateMobilePlayerCustomConfig { it.copy(showTranslation = next) }
+    }
     val moreSheets = rememberPlayerMoreSheetState()
     val playerScope = rememberCoroutineScope()
     val controller = AppModel.playback
@@ -501,6 +519,47 @@ fun androidx.compose.animation.SharedTransitionScope.PlayerScreenContent(
     val pageCount = if (supportsComments) 3 else 2
     val pagerState = rememberPagerState(initialPage = 1) { pageCount }
     val scope = rememberCoroutineScope()
+    val outerSurfaceActive = LocalKeyboardSurfaceActive.current
+    var isLaidOut by remember { mutableStateOf(false) }
+    val pagerEntry = remember(pagerState, pageCount) {
+        PagePagerRegistry.Entry(
+            surfaceActive = outerSurfaceActive,
+            isVisibleAndLaidOut = isLaidOut,
+            isFallback = false,
+            step = { direction ->
+                val delta = if (direction == PagerStepDirection.PREV) -1 else 1
+                val target = (pagerState.currentPage + delta).coerceIn(0, pageCount - 1)
+                if (target == pagerState.currentPage) {
+                    false
+                } else {
+                    scope.launch { pagerState.animateScrollToPage(target) }
+                    true
+                }
+            },
+        )
+    }
+    val queueEntry = remember {
+        QueueToggleRegistry.Entry(
+            surfaceActive = outerSurfaceActive,
+            isVisibleAndLaidOut = isLaidOut,
+            priority = 2,
+            onToggle = { showQueueSheet = !showQueueSheet },
+        )
+    }
+    SideEffect {
+        pagerEntry.surfaceActive = outerSurfaceActive
+        pagerEntry.isVisibleAndLaidOut = isLaidOut
+        queueEntry.surfaceActive = outerSurfaceActive
+        queueEntry.isVisibleAndLaidOut = isLaidOut
+    }
+    DisposableEffect(pagerEntry, queueEntry) {
+        PagePagerRegistry.register(pagerEntry)
+        QueueToggleRegistry.register(queueEntry)
+        onDispose {
+            PagePagerRegistry.unregister(pagerEntry)
+            QueueToggleRegistry.unregister(queueEntry)
+        }
+    }
 
     // 下拉关闭手势（仅播放器页启用）
     var isOnPlayerPage by remember { mutableStateOf(true) }
@@ -633,7 +692,7 @@ fun androidx.compose.animation.SharedTransitionScope.PlayerScreenContent(
                         label = if (showTranslation) s.player.hideLyricsTranslation else s.player.showLyricsTranslation,
                         icon = Icons.Rounded.Translate,
                         isSelected = showTranslation,
-                        onClick = { showTranslation = !showTranslation },
+                        onClick = toggleTranslation,
                     )
                 )
             }
@@ -761,6 +820,9 @@ fun androidx.compose.animation.SharedTransitionScope.PlayerScreenContent(
             Surface(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    isLaidOut = coords.isAttached && coords.size.width > 0 && coords.size.height > 0
+                }
                 .then(
                     if (!isOnPlayerPage) {
                         Modifier
@@ -867,7 +929,7 @@ fun androidx.compose.animation.SharedTransitionScope.PlayerScreenContent(
                                     0 -> {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(
-                                                onClick = { showTranslation = !showTranslation },
+                                                onClick = toggleTranslation,
                                                 modifier = Modifier.padding(end = 4.dp)
                                             ) {
                                                 Icon(
@@ -942,6 +1004,7 @@ fun androidx.compose.animation.SharedTransitionScope.PlayerScreenContent(
                                 pageCount = pagerState.pageCount,
                             ),
                     ) { page ->
+                        CompositionLocalProvider(LocalKeyboardSurfaceActive provides (outerSurfaceActive && pagerState.currentPage == page)) {
                         when (page) {
                             0 -> LyricsPage(
                                 state = state,
@@ -974,6 +1037,7 @@ fun androidx.compose.animation.SharedTransitionScope.PlayerScreenContent(
                                 },
                             )
                             2 -> CommentPage(track.id, "music")
+                        }
                         }
                     }
                 }
@@ -1375,26 +1439,83 @@ private fun androidx.compose.animation.SharedTransitionScope.PlayerPage(
 // ui/component/PlayerMoreBottomSheet.kt —— 桌面播放页（DesktopPlayerScreen）与
 // 窄屏布局共用同一宿主，SongInfoDialog 作为其二级弹窗必须同处一处。
 
+/**
+ * 手机端顶栏页面指示器：极简圆角胶囊形态。
+ *
+ * 将原先占用较大面积的「歌词 / 歌曲 / 评论」大文本胶囊收敛为精致灵动的微型指示条：
+ * - 紧凑磨砂胶囊外壳，视觉轻盈、不抢封面与全屏背景视线；
+ * - 选中的页面胶囊自然伸展为指示条，未选中为微圆点，伴随平滑弹簧动效；
+ * - 保留直接点击切换能力与无障碍语义（歌词 / 歌曲 / 评论），让用户一眼可知有三个界面可滑动切换。
+ */
 @Composable
 private fun MobilePlayerTabSelector(
     currentPage: Int,
     onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val s = cpStrings()
+    val isDark = LocalIsDarkTheme.current
     val supportsComments = rememberActiveProviderSupports(ProviderCapability.COMMENTS)
     val tabs = remember(supportsComments, s) {
-        buildList {
-            add(Icons.Rounded.Lyrics to s.player.tabLyrics)
-            add(Icons.Rounded.MusicNote to s.player.tabSong)
-            if (supportsComments) add(Icons.AutoMirrored.Rounded.Comment to s.player.tabComments)
+        if (supportsComments) {
+            listOf(s.player.tabLyrics, s.player.tabSong, s.player.tabComments)
+        } else {
+            listOf(s.player.tabLyrics, s.player.tabSong)
         }
     }
-    PlayerSectionTabs(
-        tabs = tabs,
-        selectedTab = currentPage,
-        onTabSelect = onSelect,
-        touchFriendly = isAndroidPlatform(),
-    )
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = cpElevatedSurface().copy(alpha = if (isDark) 0.30f else 0.40f),
+        border = BorderStroke(
+            width = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.15f else 0.25f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEachIndexed { index, title ->
+                val selected = currentPage == index
+                val indicatorWidth by animateDpAsState(
+                    targetValue = if (selected) 18.dp else 5.dp,
+                    animationSpec = CpMotion.spatial(),
+                    label = "mobileIndicatorWidth$index",
+                )
+                val indicatorColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.35f else 0.45f)
+                    },
+                    animationSpec = CpMotion.effects(),
+                    label = "mobileIndicatorColor$index",
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(),
+                            onClickLabel = s.player.switchToTab(title),
+                        ) { onSelect(index) }
+                        .padding(vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(4.5.dp)
+                            .width(indicatorWidth)
+                            .clip(CircleShape)
+                            .background(indicatorColor)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

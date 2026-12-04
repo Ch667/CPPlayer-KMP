@@ -47,13 +47,30 @@ sealed class DesktopAudioEvent {
 /**
  * 桌面端原生发烧音频引擎 JNI 桥接单例。
  *
- * 底层基于专有 Rust `rust_lib_flick_player`（Symphonia 解码 + WASAPI Exclusive 独占直通 + DSD 软解 + 64位浮点 DSP）。
+ * 底层基于专有 Rust `rust_lib_flick_player`（Symphonia 解码 + 64位浮点 DSP）：
+ * - Windows：cpal → WASAPI（Shared / Exclusive Bit-Perfect）；
+ * - macOS：cpal → CoreAudio（共享输出；没有 WASAPI 独占）；
+ * - Linux：cpal → ALSA（共享输出）。
  *
  * 在未编译/未附带原生动态库（.dll / .dylib / .so）时，[isAvailable] 为 false，不产生任何副作用。
  */
 object DesktopHiResEngine {
     private val logger = Logger.getLogger("DesktopHiResEngine")
     private const val LIB_NAME = "rust_lib_flick_player"
+
+    /**
+     * 当前宿主是否 Windows。
+     *
+     * WASAPI 独占（`CP_WASAPI_EXCLUSIVE` / Bit-Perfect）只在 Windows 上有意义；
+     * macOS 的 CoreAudio 与 Linux 的 ALSA 都走共享输出，宿主必须据此把
+     * 独占能力位报成 false，而不是「发出去了但永远不生效」。
+     */
+    internal val isWindowsHost: Boolean =
+        System.getProperty("os.name", "").lowercase().contains("win")
+
+    /** 当前宿主是否 macOS。仅用于日志与路径提示；CoreAudio 由引擎内部 cpal 处理。 */
+    internal val isMacHost: Boolean =
+        System.getProperty("os.name", "").lowercase().contains("mac")
 
     /**
      * 进度轮询间隔（ms）。
@@ -195,6 +212,14 @@ object DesktopHiResEngine {
                     searchCandidates += File(appRoot, "lib/app/resources/$libFileName")
                     searchCandidates += File(appRoot, "lib/$libFileName")
                     searchCandidates += File(appRoot, "lib/runtime/lib/$libFileName")
+                    // macOS `.app` bundle：可执行文件在 Contents/MacOS/CPPlayer，
+                    // jpackage / Nucleus 资源通常位于 Contents/app/、Contents/app/resources/、
+                    // Contents/Resources/ 或 Contents/Frameworks/。
+                    searchCandidates += File(appRoot, "../app/$libFileName")
+                    searchCandidates += File(appRoot, "../app/resources/$libFileName")
+                    searchCandidates += File(appRoot, "../Resources/$libFileName")
+                    searchCandidates += File(appRoot, "../Resources/app/$libFileName")
+                    searchCandidates += File(appRoot, "../Frameworks/$libFileName")
                 }
             }
         } catch (_: Throwable) {
@@ -255,9 +280,10 @@ object DesktopHiResEngine {
         // 桌面端**没有** rodio / 系统播放器回退路径：缺库就是无输出（NoopDesktopPlatformPlayer），
         // 这句话旧版写成「Standard Rodio fallback active」，把排查方向直接带偏。
         logger.warning(
-            "FlickEngine native library not found ($LIB_NAME). " +
-                "Desktop playback will have no audio output; expected location: " +
-                "app/native, <install>/lib/app or <install>/lib.",
+            "FlickEngine native library not found ($libFileName). " +
+                "Desktop playback will have no audio output; expected locations: " +
+                "app/native, <install>/lib/app, <install>/lib" +
+                (if (isMacHost) ", or <App>.app/Contents/{app,Resources,Frameworks}." else "."),
         )
     }
 
@@ -447,6 +473,12 @@ object DesktopHiResEngine {
      * For older DLLs the environment bridge can only request shared mode.
      */
     fun setExclusiveMode(enabled: Boolean): Boolean {
+        if (!isWindowsHost) {
+            // macOS / Linux 没有 WASAPI 独占。返回「关」是成功语义，返回「开」必须是失败，
+            // 否则设置页会显示一个永远不会生效的独占徽标。
+            _isExclusiveMode = false
+            return !enabled
+        }
         val token = if (enabled) cp.player.core.license.VipLicenseManager.signedToken().orEmpty() else ""
         val authorized = runCatching { nativeSetVipLicenseV2(token) }.getOrDefault(false)
         val exclusive = enabled && authorized
@@ -831,6 +863,16 @@ object DesktopHiResEngine {
         }
     }
 
+    /** 当前输出管线是否可走原生交叉淡化（非直通 / 非 DoP）。 */
+    fun isCrossfadePipelineActive(): Boolean {
+        if (!isInitialized) return true
+        return try {
+            nativeIsCrossfadePipelineActive()
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
     /** 0 = 等功率（默认），1 = 线性，2 = 平方根，3 = S 曲线。 */
     fun setCrossfadeCurve(curve: Int): Boolean {
         if (!isInitialized) return false
@@ -926,6 +968,7 @@ object DesktopHiResEngine {
     private external fun nativeQueueNextUrl(url: String, headers: Array<String>): Boolean
     private external fun nativeSkipToNext(): Boolean
     private external fun nativeSetCrossfade(enabled: Boolean, durationSecs: Float): Boolean
+    private external fun nativeIsCrossfadePipelineActive(): Boolean
     private external fun nativeSetCrossfadeCurve(curve: Int): Boolean
     private external fun nativeSetPlaybackSpeed(speed: Float): Boolean
     private external fun nativeGetPlaybackSpeed(): Float

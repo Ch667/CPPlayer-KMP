@@ -158,8 +158,7 @@ private fun CloudDriveContent(
                 modifier = rowModifier,
                 onClick = { model.play(index) },
                 onOptionsClick = { optionsTarget = track },
-                contextMenu = songContextMenuItems(
-                    SongMenuActions(
+                actions = SongMenuActions(
                         onPlay = { model.play(index) },
                         isFavorite = track.id in likedIds,
                         onToggleFavorite = {
@@ -172,8 +171,7 @@ private fun CloudDriveContent(
                         onAddToQueue = { model.addToQueue(track) },
                         onPlayNext = { model.playNext(track) },
                         onShare = { shareText(songShareText(track)) },
-                        onDelete = { askDelete(track) },
-                    )
+                    onDelete = { askDelete(track) },
                 ),
             )
         },

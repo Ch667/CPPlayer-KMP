@@ -1,7 +1,7 @@
 package cp.player.app.ui.component
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.FilledIconButton
@@ -10,12 +10,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import cp.player.app.i18n.cpStrings
-import cp.player.app.ui.theme.cpCardSurface
 
 /**
  * 全应用统一的返回按钮（Filled Tonal 风格）。
@@ -27,12 +27,14 @@ fun CpBackButton(
     contentDescription: String? = null,
 ) {
     val label = contentDescription ?: cpStrings().common.back
+    val interactionSource = remember { MutableInteractionSource() }
     CpHoverReveal(fullText = label) {
         FilledIconButton(
             onClick = onClick,
-            modifier = modifier,
+            interactionSource = interactionSource,
+            modifier = modifier.size(40.dp).cpPressScale(interactionSource),
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = cpCardSurface(),
+                containerColor = cpTopBarButtonSurface(),
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
         ) {

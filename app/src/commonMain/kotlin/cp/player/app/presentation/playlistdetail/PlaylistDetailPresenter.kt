@@ -60,7 +60,7 @@ interface PlaylistDetailContract : UiPresenter<PlaylistDetailUiState> {
     fun clearLoadMoreError()
     fun setSort(type: PlaylistSortType)
     fun displayTracks(): List<TrackSummary>
-    fun enterSelection(trackId: String)
+    fun enterSelection(trackId: String? = null)
     fun toggleSelection(trackId: String)
     fun selectAll()
     fun deselectAll()
@@ -98,8 +98,11 @@ class PlaylistDetailPresenter(
 ) : PlaylistDetailContract {
 
     companion object {
-        /** 单页曲目数（默认 100）。 */
+        /** 单页曲目数（默认 300）。 */
         private const val PAGE_SIZE = 300
+
+        /** 云盘单页上限（服务端实测 200 封顶，传更大值也只回 200）。 */
+        private const val CLOUD_PAGE_SIZE = 200
     }
 
     private val _state = MutableStateFlow(PlaylistDetailUiState())
@@ -327,7 +330,7 @@ class PlaylistDetailPresenter(
         }
 
         scope.launch {
-            val results = withContext(Dispatchers.IO) {
+            val results = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                 runCatching {
                     coroutineScope {
                         val detail = async {
@@ -426,10 +429,10 @@ class PlaylistDetailPresenter(
         }
         loadLiked()
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                 runCatching {
                     AppModel.musicRepository.getCloudDriveTracks(
-                        limit = PAGE_SIZE,
+                        limit = CLOUD_PAGE_SIZE,
                         offset = 0,
                         refresh = force,
                     )
@@ -557,13 +560,14 @@ class PlaylistDetailPresenter(
         val playlistId = summary.resourceId
         val isCloudDrive = summary.isCloudDrive
         val sortKey = _state.value.sortType.name
+        val pageSize = if (isCloudDrive) CLOUD_PAGE_SIZE else PAGE_SIZE
         scope.launch {
             val offset = _state.value.nextOffset
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                 runCatching {
                     if (isCloudDrive) {
                         AppModel.musicRepository.getCloudDriveTracks(
-                            limit = PAGE_SIZE, offset = offset,
+                            limit = CLOUD_PAGE_SIZE, offset = offset,
                         )
                     } else {
                         AppModel.musicRepository.getPlaylistTracks(
@@ -587,7 +591,7 @@ class PlaylistDetailPresenter(
                                     // 云盘没有 hasMore，重复页再按满页兜底就会无限拉同一页。
                                     if (isCloudDrive) false else page.hasMore
                                 }
-                                else page.hasMore || (!page.paginationSpecified && page.tracks.size >= PAGE_SIZE),
+                                else page.hasMore || (!page.paginationSpecified && page.tracks.size >= pageSize),
                                 nextOffset = offset + page.tracks.size,
                                 loadMoreError = null,
                                 summary = if (isCloudDrive) {
@@ -632,15 +636,16 @@ class PlaylistDetailPresenter(
 
     // ============ 多选 ============
 
-    override fun enterSelection(trackId: String) {
-        _state.update { it.copy(selectionMode = true, selectedIds = setOf(trackId)) }
+    override fun enterSelection(trackId: String?) {
+        val initial = if (trackId.isNullOrBlank()) emptySet() else setOf(trackId)
+        _state.update { it.copy(selectionMode = true, selectedIds = initial) }
     }
 
-    /** 切换选中；取消最后一个选中项时自动退出多选。 */
+    /** 切换选中（保持多选态，由关闭/切换按钮或返回键退出多选）。 */
     override fun toggleSelection(trackId: String) {
         _state.update { s ->
             val next = if (trackId in s.selectedIds) s.selectedIds - trackId else s.selectedIds + trackId
-            s.copy(selectionMode = next.isNotEmpty(), selectedIds = next)
+            s.copy(selectionMode = true, selectedIds = next)
         }
     }
 
@@ -777,7 +782,7 @@ class PlaylistDetailPresenter(
         val playlist = _state.value.summary ?: return
         val owner = isOwner()
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            val ok = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                 runCatching {
                     if (owner) AppModel.musicRepository.deletePlaylist(playlist.resourceId)
                     else AppModel.musicRepository.unsubscribePlaylist(playlist.resourceId)
@@ -802,7 +807,7 @@ class PlaylistDetailPresenter(
         if (newTracks.isEmpty()) return
         scope.launch {
             if (!isOwner()) {
-                val freshNick = withContext(Dispatchers.IO) {
+                val freshNick = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                     runCatching { AppModel.refreshUserProfileAwait()?.nickname }.getOrNull()
                 }
                 if (freshNick == null || playlist.creatorName != freshNick) {
@@ -823,7 +828,7 @@ class PlaylistDetailPresenter(
                 val chunks = ids.chunked(100)
                 var allOk = true
                 for (chunk in chunks) {
-                    val ok = withContext(Dispatchers.IO) {
+                    val ok = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                         runCatching { AppModel.musicRepository.addTracksToPlaylist(playlist.resourceId, chunk) }
                             .getOrDefault(false)
                     }
@@ -861,7 +866,7 @@ class PlaylistDetailPresenter(
         scope.launch {
             isSelfModifying = true
             try {
-                val ok = withContext(Dispatchers.IO) {
+                val ok = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                     runCatching { AppModel.musicRepository.removeTracksFromPlaylist(playlist.resourceId, trackIds) }
                         .getOrDefault(false)
                 }
@@ -895,7 +900,7 @@ class PlaylistDetailPresenter(
         scope.launch {
             isSelfModifying = true
             try {
-                val ok = withContext(Dispatchers.IO) {
+                val ok = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                     runCatching { AppModel.musicRepository.deleteUserCloudBatch(ids) }
                         .getOrDefault(false)
                 }
@@ -935,7 +940,7 @@ class PlaylistDetailPresenter(
     /** 拉取当前用户收藏列表（顶层 "ids" 数组）；任何异常静默置空集。 */
     private fun loadLiked() {
         scope.launch {
-            val ids = withContext(Dispatchers.IO) {
+            val ids = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                 when (val result = runCatching { AppModel.musicRepository.getLikeList() }.getOrNull()) {
                     is BackendResult.Success -> result.data
                     else -> emptySet()
@@ -949,7 +954,7 @@ class PlaylistDetailPresenter(
     override fun toggleLike(track: TrackSummary, strings: CpStrings) {
         val liked = _state.value.likedIds.contains(track.id)
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            val ok = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                 runCatching { AppModel.musicRepository.likeSong(track.id, !liked) }.getOrDefault(false)
             }
             if (ok) {
@@ -982,7 +987,7 @@ class PlaylistDetailPresenter(
         val target = !current
         val playlistId = _state.value.summary?.resourceId ?: return
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            val ok = withContext(cp.player.core.util.PlatformDispatchers.IO) {
                 runCatching { AppModel.musicRepository.subscribePlaylist(playlistId, target) }.getOrDefault(false)
             }
             if (ok) {

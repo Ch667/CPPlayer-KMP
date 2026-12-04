@@ -20,8 +20,9 @@ import cp.player.core.music.RankingSummary
 import cp.player.core.music.SearchResult
 import cp.player.core.music.SongDetailInfo
 import cp.player.core.music.TrackSummary
+import cp.player.core.util.PlatformDispatchers
+import cp.player.core.util.platformSynchronized
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -37,7 +38,7 @@ data class HotSearch(
  * those wrapper instances. Account/session identity is part of every key (see [cacheRead]).
  */
 private object MusicReadCaches {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val scope = CoroutineScope(SupervisorJob() + PlatformDispatchers.IO)
     private const val FRESH = 60_000L
     private const val STALE = 10 * 60_000L
 
@@ -94,7 +95,7 @@ class MusicRepository(
         const val FIRST_PLAYLIST_PAGE_SIZE = 300
     }
 
-    /** 释放全局 SWR 读缓存中的闲置条目，保留热点歌单与专辑以便恢复后继续秒开。 */
+    /** Release idle entries from global SWR caches while keeping hot playlist/album detail. */
     internal suspend fun trimReadCachesForLowMemory() {
         MusicReadCaches.trimForLowMemory()
         playlistDetailCache.trimTo(12)
@@ -102,6 +103,19 @@ class MusicRepository(
         albumDetailCache.trimTo(8)
         cloudTracksCache.trimTo(4)
     }
+
+    /**
+     * Provider self-check surfaced on the health screen.
+     *
+     * @param probeUpstream true only for an explicit user action; the background
+     *   page load must never trigger upstream probes.
+     */
+    suspend fun providerDiagnostics(probeUpstream: Boolean): BackendResult<cp.player.sdk.ProviderDiagnostics> =
+        unifiedSource?.diagnose(cp.player.sdk.DiagnoseRequest(probeUpstream))
+            ?: BackendResult.Error(
+                "No active SDK provider",
+                category = cp.player.sdk.FailureCategory.RUNTIME,
+            )
 
     private fun currentProviderId(): String = sessionContext?.activeProviderId() ?: AppModel.activeProviderId()
     private fun currentUid(providerId: String): String? = sessionContext?.activeUid(providerId)
@@ -125,7 +139,7 @@ class MusicRepository(
     )
 
     // Repository 是应用级单例；缓存换新不依赖某个页面的生命周期。
-    private val playlistCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val playlistCacheScope = CoroutineScope(SupervisorJob() + cp.player.core.util.PlatformDispatchers.IO)
     private val playlistDetailCache = SwrCache<PlaylistDetail>(
         PLAYLIST_CACHE_FRESH_TTL_MS,
         PLAYLIST_CACHE_STALE_TTL_MS,
@@ -1199,17 +1213,17 @@ class MusicRepository(
 internal class MusicRepositoryProvider(
     private val source: () -> cp.player.core.music.UnifiedMusicSource,
 ) {
+    private val lock = Any()
     private var currentSource: cp.player.core.music.UnifiedMusicSource? = null
     private var currentRepository: MusicRepository? = null
 
-    @Synchronized
-    fun get(): MusicRepository {
+    fun get(): MusicRepository = platformSynchronized(lock) {
         val activeSource = source()
         if (currentRepository == null || currentSource !== activeSource) {
             currentSource = activeSource
             currentRepository = MusicRepository(activeSource)
         }
-        return currentRepository!!
+        currentRepository!!
     }
 }
 

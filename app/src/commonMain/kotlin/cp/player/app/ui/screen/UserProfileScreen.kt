@@ -61,7 +61,6 @@ import cp.player.app.ui.component.PlaylistItem
 import cp.player.app.ui.component.SectionHeader
 import cp.player.app.ui.component.SongItem
 import cp.player.app.ui.component.SongMenuActions
-import cp.player.app.ui.component.songContextMenuItems
 import cp.player.app.ui.component.songShareText
 import cp.player.app.ui.component.playlistShareText
 import cp.player.app.platform.shareText
@@ -172,7 +171,7 @@ private fun UserProfileContent(
 
     val bundle = state.bundle
     val songs = bundle?.songs.orEmpty()
-    val mediaIds = remember(songs, provider) { songs.map { cp.player.core.music.CPMediaId.toCanonicalMediaId(it.id, provider) } }
+    val mediaIds = remember(songs, provider) { songs.map { "$provider://song/${it.id}" } }
     val isMe = me?.resourceId == uid
     // 热门歌曲最多 50 首，默认全展开会把下面的「专辑」推到很远的滚动位置。
     var songsExpanded by remember(uid) { mutableStateOf(false) }
@@ -250,43 +249,41 @@ private fun UserProfileContent(
                                 CoverFlight.play(track.id, track.coverUrl)
                                 // 点第 N 首时把**完整**列表交给播放器：否则播完折叠出来的
                                 // 10 首队列就断了，用户会以为「这个歌手的歌只有 10 首」。
-                                AppModel.playTrackClicked(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) {
+                                AppModel.playTrackClicked("$provider://song/${track.id}") {
                                     AppModel.playback.playQueue(mediaIds, index)
                                 }
                             },
                             onOptionsClick = { songOptionsTarget = track },
                             // 桌面端右键菜单
-                            contextMenu = songContextMenuItems(
-                                SongMenuActions(
-                                    onPlay = {
-                                        CoverFlight.play(track.id, track.coverUrl)
-                                        scope.launch { AppModel.playback.playQueue(mediaIds, index) }
-                                    },
-                                    onPlayMv = track.mvId?.takeIf { it > 0 }?.let { mvId ->
-                                        { navigator.push(AppRoute.VideoPlayer("netease://mv/$mvId", title = "${track.name} - MV")) }
-                                    },
-                                    isFavorite = track.id in likedIds,
-                                    onToggleFavorite = {
-                                        scope.launch {
-                                            val target = track.id !in likedIds
-                                            AppModel.playback.toggleFavoriteFor(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider))
-                                            UiEvents.notify(if (target) s.album.liked else s.album.unliked)
-                                        }
-                                    },
-                                    onAddToQueue = {
-                                        scope.launch { AppModel.playback.addToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
-                                        UiEvents.notify(s.library.queuedToPlay)
-                                    },
-                                    onPlayNext = {
-                                        scope.launch { AppModel.playback.addNextToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
-                                        UiEvents.notify(s.library.playNext)
-                                    },
-                                    isDownloaded = AppModel.isDownloaded(track.id),
-                                    onDownload = { AppModel.downloadTrack(track) },
-                                    onAddToPlaylist = { addToPlaylistTrack = track },
-                                    onShowInfo = { showInfoTarget = track },
-                                    onShare = { shareText(songShareText(track)) },
-                                )
+                            actions = SongMenuActions(
+                                onPlay = {
+                                    CoverFlight.play(track.id, track.coverUrl)
+                                    scope.launch { AppModel.playback.playQueue(mediaIds, index) }
+                                },
+                                onPlayMv = track.mvId?.takeIf { it > 0 }?.let { mvId ->
+                                    { navigator.push(AppRoute.VideoPlayer("netease://mv/$mvId", title = "${track.name} - MV")) }
+                                },
+                                isFavorite = track.id in likedIds,
+                                onToggleFavorite = {
+                                    scope.launch {
+                                        val target = track.id !in likedIds
+                                        AppModel.playback.toggleFavoriteFor("$provider://song/${track.id}")
+                                        UiEvents.notify(if (target) s.album.liked else s.album.unliked)
+                                    }
+                                },
+                                onAddToQueue = {
+                                    scope.launch { AppModel.playback.addToQueue("$provider://song/${track.id}") }
+                                    UiEvents.notify(s.library.queuedToPlay)
+                                },
+                                onPlayNext = {
+                                    scope.launch { AppModel.playback.addNextToQueue("$provider://song/${track.id}") }
+                                    UiEvents.notify(s.library.playNext)
+                                },
+                                isDownloaded = AppModel.isDownloaded(track.id),
+                                onDownload = { AppModel.downloadTrack(track) },
+                                onAddToPlaylist = { addToPlaylistTrack = track },
+                                onShowInfo = { showInfoTarget = track },
+                                onShare = { shareText(songShareText(track)) },
                             ),
                         )
                     }
@@ -355,7 +352,11 @@ private fun UserProfileContent(
                                 isFavorite = true,
                                 onPlay = { playlistActions.playPlaylist(playlist, s) },
                                 onAddToQueue = { playlistActions.queuePlaylist(playlist, s) },
-                                onDownload = { playlistActions.downloadPlaylist(playlist, s) },
+                                onDownload = {
+                                    confirm.requestDownloadAll(s, playlist.name, playlist.trackCount) {
+                                        playlistActions.downloadPlaylist(playlist, s)
+                                    }
+                                },
                                 onShare = { shareText(playlistShareText(playlist.resourceId, playlist.name)) },
                                 onToggleFavorite = if (!owner) askDelete else null,
                                 onDelete = if (owner) askDelete else null,
@@ -433,7 +434,9 @@ private fun UserProfileContent(
                 playlistOptionsTarget = null
             },
             onDownload = {
-                playlistActions.downloadPlaylist(playlist, s)
+                confirm.requestDownloadAll(s, playlist.name, playlist.trackCount) {
+                    playlistActions.downloadPlaylist(playlist, s)
+                }
                 playlistOptionsTarget = null
             },
             onDelete = if (owner) askDelete else null,
@@ -453,7 +456,6 @@ private fun UserProfileContent(
         SongOptionsSheet(
             songName = track.name,
             artistName = track.artist,
-            artists = track.artists,
             coverUrl = track.coverUrl,
             isFavorite = track.id in likedIds,
             isDownloaded = AppModel.isDownloaded(track.id),
@@ -462,7 +464,7 @@ private fun UserProfileContent(
                 CoverFlight.play(track.id, track.coverUrl)
                 // 与行内点击走**同一条**播放动线：一起听「跟随」开启时点「播放」是
                 // 「下一首播放」，直接 playQueue 会绕过那个语义。
-                AppModel.playTrackClicked(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) {
+                AppModel.playTrackClicked("$provider://song/${track.id}") {
                     val index = songs.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                     AppModel.playback.playQueue(mediaIds, index)
                 }
@@ -470,16 +472,16 @@ private fun UserProfileContent(
             onToggleFavorite = {
                 scope.launch {
                     val target = track.id !in likedIds
-                    AppModel.playback.toggleFavoriteFor(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider))
+                    AppModel.playback.toggleFavoriteFor("$provider://song/${track.id}")
                     UiEvents.notify(if (target) s.album.liked else s.album.unliked)
                 }
             },
             onAddToQueue = {
-                scope.launch { AppModel.playback.addToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
+                scope.launch { AppModel.playback.addToQueue("$provider://song/${track.id}") }
                 UiEvents.notify(s.library.queuedToPlay)
             },
             onPlayNext = {
-                scope.launch { AppModel.playback.addNextToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
+                scope.launch { AppModel.playback.addNextToQueue("$provider://song/${track.id}") }
                 UiEvents.notify(s.library.playNext)
             },
             onAddToPlaylist = { addToPlaylistTrack = track },

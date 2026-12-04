@@ -50,11 +50,9 @@ import cp.player.app.ui.component.LazyScrollColumn
 import cp.player.app.ui.component.ScrollColumn
 import cp.player.app.ui.component.SectionHeader
 import cp.player.app.ui.component.SongItem
-import cp.player.app.ui.component.navigateToArtistProfile
 import cp.player.app.ui.theme.cpCardSurface
 import cp.player.app.ui.component.SongMenuActions
 import cp.player.app.ui.component.SongOptionsSheet
-import cp.player.app.ui.component.songContextMenuItems
 import cp.player.app.ui.component.songShareText
 import cp.player.app.platform.shareText
 import cp.player.app.ui.util.UiEvents
@@ -76,7 +74,7 @@ class AlbumDetailScreen(
         val navigator = LocalAppNavigator.current
         val resolvedId = fallback?.resourceId ?: albumResourceId
         AlbumDetailContent(
-            albumId = fallback?.resourceId ?: albumResourceId,
+            albumId = resolvedId,
             fallback = fallback,
             // ⚠️ `pageModel` 是**定义在 `RoutePage` 上的扩展函数**
             // （`javap` 核实：`pageModel(RoutePage, String, Function0, ...)`），
@@ -161,7 +159,7 @@ private fun AlbumDetailContent(
             (track.album?.contains(q, ignoreCase = true) == true)
         }
     }
-    val mediaIds = filteredTracks.map { AppModel.toMediaId(it.id, provider) }
+    val mediaIds = filteredTracks.map { cp.player.core.music.CPMediaId.toCanonicalMediaId(it.id, provider) }
 
     val playAt: (Int) -> Unit = { index ->
         filteredTracks.getOrNull(index)?.let { CoverFlight.play(it.id, it.coverUrl) }
@@ -198,7 +196,6 @@ private fun AlbumDetailContent(
             onShuffle = shufflePlay,
             onAddToQueue = queueAll,
             onDownloadAll = { AppModel.downloadTracks(allTracks) },
-            onArtistClick = { artist -> navigateToArtistProfile(navigator, artist) },
         )
     }
     val albumTrackItems: LazyListScope.() -> Unit = {
@@ -308,33 +305,31 @@ private fun AlbumDetailContent(
                     modifier = Modifier.animateItem(),
                     onClick = { playAt(index) },
                     onOptionsClick = { optionsTarget = track },
-                    contextMenu = songContextMenuItems(
-                        SongMenuActions(
-                            onPlay = { playAt(index) },
-                            onPlayMv = track.mvId?.takeIf { it > 0 }?.let { mvId ->
-                                { navigator.push(AppRoute.VideoPlayer("netease://mv/$mvId", title = "${track.name} - MV")) }
-                            },
-                            isFavorite = track.id in likedIds,
-                            onToggleFavorite = {
-                                val target = track.id !in likedIds
-                                scope.launch {
-                                    AppModel.playback.toggleFavoriteFor(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider))
-                                    UiEvents.notify(if (target) s.album.liked else s.album.unliked)
-                                }
-                            },
-                            onAddToQueue = {
-                                scope.launch { AppModel.playback.addToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
-                                UiEvents.notify(s.library.queuedToPlay)
-                            },
-                            onPlayNext = {
-                                scope.launch { AppModel.playback.addNextToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
-                                UiEvents.notify(s.library.playNext)
-                            },
-                            isDownloaded = AppModel.isDownloaded(track.id),
-                            onDownload = { AppModel.downloadTrack(track) },
-                            onAddToPlaylist = { addToPlaylistTrack = track },
-                            onShare = { shareText(songShareText(track)) },
-                        )
+                    actions = SongMenuActions(
+                        onPlay = { playAt(index) },
+                        onPlayMv = track.mvId?.takeIf { it > 0 }?.let { mvId ->
+                            { navigator.push(AppRoute.VideoPlayer("netease://mv/$mvId", title = "${track.name} - MV")) }
+                        },
+                        isFavorite = track.id in likedIds,
+                        onToggleFavorite = {
+                            val target = track.id !in likedIds
+                            scope.launch {
+                                AppModel.playback.toggleFavoriteFor(AppModel.toMediaId(track.id, provider))
+                                UiEvents.notify(if (target) s.album.liked else s.album.unliked)
+                            }
+                        },
+                        onAddToQueue = {
+                            scope.launch { AppModel.playback.addToQueue(AppModel.toMediaId(track.id, provider)) }
+                            UiEvents.notify(s.library.queuedToPlay)
+                        },
+                        onPlayNext = {
+                            scope.launch { AppModel.playback.addNextToQueue(AppModel.toMediaId(track.id, provider)) }
+                            UiEvents.notify(s.library.playNext)
+                        },
+                        isDownloaded = AppModel.isDownloaded(track.id),
+                        onDownload = { AppModel.downloadTrack(track) },
+                        onAddToPlaylist = { addToPlaylistTrack = track },
+                        onShare = { shareText(songShareText(track)) },
                     ),
                 )
             }
@@ -429,28 +424,30 @@ private fun AlbumDetailContent(
         SongOptionsSheet(
             songName = track.name,
             artistName = track.artist,
-            artists = track.artists,
             coverUrl = track.coverUrl,
+            albumName = track.album,
+            albumId = track.albumId ?: albumId.toLongOrNull(),
+            artists = track.artists,
             isFavorite = track.id in likedIds,
             isDownloaded = AppModel.isDownloaded(track.id),
             onDismiss = { optionsTarget = null },
             onPlay = {
-                playAt(filteredTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0))
+                playAt(allTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0))
                 optionsTarget = null
             },
             onToggleFavorite = {
                 val target = track.id !in likedIds
                 scope.launch {
-                    AppModel.playback.toggleFavoriteFor(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider))
+                    AppModel.playback.toggleFavoriteFor(AppModel.toMediaId(track.id, provider))
                     UiEvents.notify(if (target) s.album.liked else s.album.unliked)
                 }
             },
             onAddToQueue = {
-                scope.launch { AppModel.playback.addToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
+                scope.launch { AppModel.playback.addToQueue(AppModel.toMediaId(track.id, provider)) }
                 UiEvents.notify(s.library.queuedToPlay)
             },
             onPlayNext = {
-                scope.launch { AppModel.playback.addNextToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
+                scope.launch { AppModel.playback.addNextToQueue(AppModel.toMediaId(track.id, provider)) }
                 UiEvents.notify(s.library.playNext)
             },
             onAddToPlaylist = { addToPlaylistTrack = track },

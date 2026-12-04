@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -300,10 +299,13 @@ internal fun MobileNowPlayingLayout(
                             ) {
                                 PlayerArtwork(
                                     track, state.isPlaying,
-                                    Modifier.size(52.dp).then(if (lyricsExpanded) artworkModifier else Modifier).clickable(
-                                        role = Role.Button, onClickLabel = s.player.lyricsCollapse,
-                                        onClick = onToggleLyrics,
-                                    ),
+                                    Modifier.size(52.dp).then(if (lyricsExpanded) artworkModifier else Modifier)
+                                        // 涟漪跟随封面的 12dp 圆角；外层 clickable 不先 clip 会露出方角。
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .clickable(
+                                            role = Role.Button, onClickLabel = s.player.lyricsCollapse,
+                                            onClick = onToggleLyrics,
+                                        ),
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 TrackHeading(
@@ -505,8 +507,6 @@ internal fun AlbumEyebrow(
         Spacer(Modifier.width(7.dp))
         CpText(
             label,
-            // Optically center the glyphs within the already centered text line box.
-            modifier = Modifier.offset(y = (-1).dp),
             style = MaterialTheme.typography.labelMedium,
             color = colors.onSurfaceVariant,
             maxLines = 1,

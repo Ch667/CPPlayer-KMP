@@ -1,6 +1,8 @@
 package cp.player.core
 
 import cp.player.core.api.AmllTtmlClient
+import cp.player.core.util.isNativeLinkageError
+import kotlin.concurrent.Volatile
 import cp.player.core.api.LyricsSourceMode
 import cp.player.core.control.ExternalPusher
 import cp.player.core.control.LocalServer
@@ -55,29 +57,29 @@ import cp.player.core.pluginrepo.createPluginRepositoryIO
 import cp.player.core.pluginrepo.currentPluginTarget
 import cp.player.core.pluginrepo.compatibility
 import cp.player.core.util.PlatformContext
+import cp.player.core.util.PlatformDispatchers
 import cp.player.core.util.PlatformSupport
 import cp.player.core.util.SettingsStorage
 import cp.player.core.util.defaultSettingsStorage
+import cp.player.core.util.platformSynchronized
+import cp.player.core.util.runConcurrentInitTasks
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.IO
 
 /**
  * CPPlayer 后端统一入口（KMP 版）。
@@ -261,7 +263,7 @@ class MusicBackend private constructor(
             onCompleted = { _, item -> localMedia.addExternalItems(listOf(item)) },
         ).also { manager ->
             // 引擎内部自建 IO 协程域；此处仅在 backendScope 上触发一次持久化任务恢复
-            backendScope.launch(Dispatchers.IO) { manager.start() }
+            backendScope.launch(PlatformDispatchers.IO) { manager.start() }
         }
     }
 
@@ -524,7 +526,7 @@ class MusicBackend private constructor(
                         // 已安装的 provider 都是进程内 SDK（JNI / JS），运行中无法卸下旧实例，
                         // 因此一律排队到下次启动再替换。旧版可热替换的 HTTP provider 已不存在。
                         if (previous != null) {
-                            check(withContext(Dispatchers.IO) { moduleManager.queueRepositoryUpdate(zipPath, plugin.id) }) {
+                            check(withContext(PlatformDispatchers.IO) { moduleManager.queueRepositoryUpdate(zipPath, plugin.id) }) {
                                 "Cannot save the update for the next restart"
                             }
                             PluginInstallOutcome(restartRequired = true)
@@ -532,7 +534,7 @@ class MusicBackend private constructor(
                             check(activeProviderId() != plugin.id || !playbackController.state.value.isPlaying) {
                                 "Pause playback before updating the active provider"
                             }
-                            val details = withContext(Dispatchers.IO) { moduleManager.installRepositoryModule(zipPath, plugin.id) }
+                            val details = withContext(PlatformDispatchers.IO) { moduleManager.installRepositoryModule(zipPath, plugin.id) }
                                 ?: error(moduleManager.lastLoadError ?: "Provider installation failed")
                             var warning: String? = null
                             if (activeProvider() == null || activeProviderId() == plugin.id) {
@@ -889,10 +891,11 @@ class MusicBackend private constructor(
         } catch (e: cp.player.sdk.ProviderException) {
             if (e.failure.category == cp.player.sdk.FailureCategory.UNSUPPORTED) BackendResult.Unsupported(e.failure.message)
             else BackendResult.Error("Provider ${e.failure.category}", cause = e)
-        } catch (e: LinkageError) {
-            BackendResult.Error("Provider native library error", cause = e)
         } catch (e: Exception) {
             BackendResult.Error("Provider credential check failed", cause = e)
+        } catch (e: Throwable) {
+            if (e.isNativeLinkageError()) BackendResult.Error("Provider native library error", cause = e)
+            else throw e
         }
 
     /** 主动裁剪当前 SDK 会话 Host 中的非热点读缓存，配合托盘/低内存收缩。 */
@@ -1128,7 +1131,7 @@ class MusicBackend private constructor(
         if (pluginRepositoriesLazy.isInitialized()) runCatching { pluginRepositories.close() }
         backendScope.cancel()
         _stateFlow.value = BackendState.Uninitialized
-        synchronized(COMPA) {
+        platformSynchronized(COMPA) {
             if (INSTANCE === this) INSTANCE = null
         }
     }
@@ -1208,7 +1211,7 @@ class MusicBackend private constructor(
             applicationVersionName: String? = null,
             lyricPusherFactory: (() -> cp.player.core.lyricpush.LyricPusher)? = null,
         ): MusicBackend {
-            synchronized(COMPA) {
+            platformSynchronized(COMPA) {
                 INSTANCE?.let { return it }
                 val cookieStorage = ProviderCookieStorage(settings)
                 val providerManager = ProviderManager(settings, cookieStorage)
@@ -1241,14 +1244,11 @@ class MusicBackend private constructor(
                 }
 
                 // 多核并发并行加载：音源模块加载 与 本地媒体曲库装配/持久化输出配置读取并发执行
-                runBlocking(Dispatchers.IO) {
-                    val moduleJob = async { moduleManager.init(providerManager, applicationVersionName) }
-                    val localJob = async { backend.bootstrapLocalStack() }
-                    val configJob = async { backend.activeOutputConfig = LocalServerConfigStore.read(settings) }
-                    moduleJob.await()
-                    localJob.await()
-                    configJob.await()
-                }
+                runConcurrentInitTasks(
+                    { moduleManager.init(providerManager, applicationVersionName) },
+                    { backend.bootstrapLocalStack() },
+                    { backend.activeOutputConfig = LocalServerConfigStore.read(settings) },
+                )
 
                 // 初始化完成后计算终态
                 backend.stateFromInit()

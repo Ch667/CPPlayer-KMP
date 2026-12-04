@@ -71,14 +71,14 @@ sealed interface AppRoute {
     /** 下载管理 */
     data class Downloads(val embedded: Boolean = false) : AppRoute
 
+    /** 独立的云盘歌曲列表。 */
+    data object CloudDrive : AppRoute
+
     /** 本地曲库 */
     data class LocalLibrary(
         val embedded: Boolean = false,
         val initialTab: Int = 0,
     ) : AppRoute
-
-    /** 云盘 */
-    data class CloudDrive(val embedded: Boolean = false) : AppRoute
 
     /** 专辑墙 */
     data class AlbumWall(val initialSource: String = "queue") : AppRoute

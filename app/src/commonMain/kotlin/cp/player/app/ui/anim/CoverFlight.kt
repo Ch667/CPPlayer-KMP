@@ -66,7 +66,8 @@ private const val DISMISS_MS = 180L
  *
  * 1. 各处封面通过 [coverFlightSource] / [coverFlightTarget] 把自己的**根坐标矩形**
  *    注册进本对象的注册表（按 token 区分同键的多个实例，取 seq 最新的）；
- * 2. 交互点调用 [play] / [openPlaylist] 记下起点并激活一次 [Flight]；
+ * 2. 交互点调用 [openPlaylist] 记下起点并激活一次 [Flight]（歌曲播放已改走
+ *    [ParabolicFlight]，见 [play]）。
  * 3. [CoverFlightHost]（挂在 App 最顶层）渲染飞行封面：先在源位「抬起」等待目标注册
  *    （播放要先解析曲目、页面要先入场），再用带回弹的 spring 飞向目标，落位后
  *    先让目标显形（飞行器正好叠在它上方），最后淡出交还。
@@ -117,10 +118,16 @@ object CoverFlight {
     internal val active: State<Flight?> get() = _active
 
     /**
-     * 点击播放：以 [trackId] 当前可见的封面为起点，飞向 [TARGET_MINI]。
-     * 无封面或来源已不在屏上时静默忽略（直接播放，不播动画）。
+     * 点击播放歌曲：**不再做封面飞行**，改为 [ParabolicFlight] 的抛物线动作反馈。
+     *
+     * 保留这个入口是为了不改动十几个页面的 `onClick` 调用点；旧的封面共享元素
+     * 只留给 [openPlaylist]（歌单卡 → 详情页头部）使用。
      */
-    fun play(trackId: String, coverUrl: String?) = start(TARGET_MINI, coverUrl, trackKey(trackId))
+    fun play(trackId: String, coverUrl: String?) {
+        if (ParabolicFlight.play(trackId, coverUrl)) return
+        val spot = freshest(sources, trackKey(trackId)) ?: return
+        ParabolicFlight.launchFromRow(ParabolicFlight.Kind.PLAY, coverUrl, spot.rect, spot.corner)
+    }
 
     /**
      * 打开歌单：以歌单卡封面为起点，飞向详情页头部 [TARGET_PLAYLIST_HEADER]。
@@ -162,6 +169,9 @@ object CoverFlight {
     internal fun removeTarget(key: String, token: Any) = remove(targets, key, token)
 
     internal fun peekTarget(key: String): Spot? = freshest(targets, key)
+
+    /** 供 [ParabolicFlight] 复用已注册的列表封面 / 菜单项起点坐标。 */
+    internal fun peekSource(key: String): Spot? = freshest(sources, key)
 
     /** 仅当仍是当前飞行时才收尾（防止旧飞行的迟到回调清掉新飞行）。 */
     internal fun finish(id: Long) {
@@ -212,9 +222,11 @@ fun Modifier.coverFlightSource(key: String, corner: Dp): Modifier {
         onDispose { CoverFlight.removeSource(key, token) }
     }
     return onGloballyPositioned { coordinates ->
-        val rect = coordinates.boundsInRoot()
-        lastRect = rect
-        CoverFlight.updateSource(key, token, rect, currentCorner)
+        val rect = (coordinates.unclippedBoundsInRoot() ?: coordinates.boundsInRoot())
+        if (rect.width > 1f && rect.height > 1f) {
+            lastRect = rect
+            CoverFlight.updateSource(key, token, rect, currentCorner)
+        }
     }
 }
 
@@ -226,7 +238,10 @@ fun Modifier.coverFlightTarget(key: String, corner: Dp): Modifier {
         onDispose { CoverFlight.removeTarget(key, token) }
     }
     return onGloballyPositioned { coordinates ->
-        CoverFlight.updateTarget(key, token, coordinates.boundsInRoot(), corner)
+        val rect = coordinates.unclippedBoundsInRoot() ?: coordinates.boundsInRoot()
+        if (rect.width > 1f && rect.height > 1f) {
+            CoverFlight.updateTarget(key, token, rect, corner)
+        }
     }
 }
 

@@ -241,6 +241,33 @@ interface SettingsStrings {
     val itemDiagnostics: CpTextPair
     val itemRenderTuning: CpTextPair
     val itemOnboarding: CpTextPair
+
+    // —— 设置页搜索 ——
+    val searchPlaceholder: String
+    fun searchNoMatch(query: String): String
+    fun searchSubItemsTitle(count: Int): String
+    fun searchCategoriesTitle(count: Int): String
+
+    // —— 检索子项补充文案 ——
+    val clearHttpCacheTitle: String
+    val clearHttpCacheNote: String
+    val desktopBehaviorSection: String
+    val autoStartTitle: String
+    val autoStartNote: String
+    val lyricPushSystemSection: String
+    val lyricPushStatusBarTitle: String
+    val lyricPushStatusBarNote: String
+    val lyricPushFloatingTitle: String
+    val lyricPushFloatingNote: String
+    val lyricPushLockScreenTitle: String
+    val lyricPushLockScreenNote: String
+    val renderTuningSection: String
+    val renderTuningBackendTitle: String
+    val renderTuningBackendNote: String
+    val renderTuningVsyncTitle: String
+    val renderTuningVsyncNote: String
+    val renderTuningVrrTitle: String
+    val renderTuningVrrNote: String
 }
 
 /**
@@ -359,12 +386,20 @@ interface AppearanceStrings {
     val colorSourceCoverNote: String
     val colorSourceFixedNote: String
 
+    val playerCoverScope: String
+    val playerCoverScopeOff: String
+    val playerCoverScopeMini: String
+    val playerCoverScopeFull: String
+    val playerCoverScopeBoth: String
+    val playerCoverScopeNote: String
+
     val pureBlack: String
     val pureBlackNote: String
     val autoHideBottomBar: String
     val autoHideBottomBarNote: String
     val predictiveBack: String
     val predictiveBackNote: String
+    val predictiveBackUnsupportedNote: String
     val coverFlight: String
     val coverFlightNote: String
 
@@ -372,6 +407,10 @@ interface AppearanceStrings {
     val fluidBackgroundNote: String
     val fluidBackgroundDarkOverlay: String
     val fluidBackgroundDarkOverlayNote: String
+    val fluidBackgroundStyle: String
+    val fluidBackgroundStyleNote: String
+    val fluidBackgroundStyleClassic: String
+    val fluidBackgroundStyleFrosted: String
     val fluidBackgroundFps: String
     val fluidBackgroundFpsNote: String
     val desktopPlayerControls: String
@@ -381,7 +420,11 @@ interface AppearanceStrings {
     val showSongAlbum: String
     val showSongAlbumNote: String
 
+    val songSwipeActions: String
+    val songSwipeActionsNote: String
+
     val fontRoundness: String
+    val fontRoundnessNote: String
     val fontRoundnessRounded: String
     val fontRoundnessSquare: String
 
@@ -845,9 +888,14 @@ interface ShortcutStrings {
     val screenTitle: String
     val note: String
     val unbound: String
+    val shortcutsEnabled: String
+    val shortcutsEnabledNote: String
+    val hardwareKeyboardStatusConnected: String
+    val hardwareKeyboardStatusDisconnected: String
 
     val categoryPlayback: String
     val categoryMode: String
+    val categoryPage: String
     val categoryNavigation: String
 
     val keySpace: String
@@ -863,14 +911,48 @@ interface ShortcutStrings {
     val actionSeekBackward: String
     val actionSeekForward: String
     val seekHint: String
+    val actionVolumeUp: String
+    val actionVolumeUpHint: String
+    val actionVolumeDown: String
+    val actionVolumeDownHint: String
+    val actionToggleMute: String
+    val actionToggleMuteHint: String
     val actionToggleFavorite: String
     val actionToggleFavoriteHint: String
     val actionToggleShuffle: String
     val actionToggleShuffleHint: String
     val actionCycleRepeat: String
     val actionCycleRepeatHint: String
+    val actionToggleLyricsTranslation: String
+    val actionToggleLyricsTranslationHint: String
+    val actionPageUp: String
+    val actionPageUpHint: String
+    val actionPageDown: String
+    val actionPageDownHint: String
+    val actionScrollToTop: String
+    val actionScrollToTopHint: String
+    val actionScrollToBottom: String
+    val actionScrollToBottomHint: String
+    val actionPrevSubpage: String
+    val actionPrevSubpageHint: String
+    val actionNextSubpage: String
+    val actionNextSubpageHint: String
+    val actionRefreshPage: String
+    val actionRefreshPageHint: String
     val actionBack: String
     val actionBackHint: String
+    val actionTogglePlayer: String
+    val actionTogglePlayerHint: String
+    val actionToggleQueue: String
+    val actionToggleQueueHint: String
+    val actionOpenSearch: String
+    val actionOpenSearchHint: String
+    val actionOpenDownloads: String
+    val actionOpenDownloadsHint: String
+    val actionSwitchTab1: String
+    val actionSwitchTab2: String
+    val actionSwitchTab3: String
+    val actionSwitchTabHint: String
     val actionOpenSettings: String
     val actionOpenSettingsHint: String
 
@@ -1620,6 +1702,8 @@ interface AboutStrings {
     val alreadyLatest: String
     val projectSection: String
     val githubProject: String
+    val qqGroup: String
+    val qqGroupSubtitle: String
     val licensesAndThanks: String
     val licensesAndThanksSubtitle: String
     val maintainerSection: String
@@ -1650,6 +1734,11 @@ interface AboutStrings {
 interface AppUpdateStrings {
     val title: String
     fun titleWithVersion(version: String): String
+    fun versionRange(currentVersion: String, targetVersion: String): String
+    fun versionUpgradeSummary(currentVersion: String, targetVersion: String, versionCount: Int): String
+    fun combinedVersionsCount(versionCount: Int): String
+    val viewModeMerged: String
+    val viewModeByVersion: String
     val changelogTitle: String
     val defaultChangelog: String
     val viewDiffOnGithub: String
@@ -2005,6 +2094,9 @@ interface HealthStrings {
     fun apiGeneration(tag: String): String
     fun startupFailed(error: String): String
     val runtimeDiagnostics: String
+    val openProviderSupport: String
+    val providerIssues: String
+    val affectedCapabilities: String
 }
 
 // ---------------------------------------------------------------------------

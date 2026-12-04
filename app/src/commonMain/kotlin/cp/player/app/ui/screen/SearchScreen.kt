@@ -21,25 +21,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
-import cp.player.app.ui.theme.cpNestedSurface
 import cp.player.app.ui.component.CpText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,7 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.zIndex
@@ -62,17 +59,18 @@ import cp.player.app.ui.anim.CoverFlight
 import cp.player.app.ui.component.AlbumItem
 import cp.player.app.ui.component.ArtistItem
 import cp.player.app.ui.component.ContentState
+import cp.player.app.ui.component.CpAnimatedSuggestionDropdown
 import cp.player.app.ui.component.CpCardRowSkeleton
+import cp.player.app.ui.component.CpNativeSearchBar
 import cp.player.app.ui.component.CpRouteScaffold
 import cp.player.app.ui.component.CpSearchField
 import cp.player.app.ui.component.CpSearchFieldHeight
-import cp.player.app.ui.component.CpSearchSuggestionPanel
+import cp.player.app.ui.component.LocalIsExpanded
 import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.app.ui.component.CpSectionHeaderSkeleton
 import cp.player.app.ui.component.CpSkeletonCaption
 import cp.player.app.ui.component.CpSongRowSkeleton
 import cp.player.app.ui.component.CpSpacing
-import cp.player.app.ui.component.MorphingShape
 import cp.player.app.ui.component.PageHeader
 import cp.player.app.ui.theme.cpCardSurface
 import cp.player.app.ui.component.LazyScrollColumn
@@ -84,7 +82,6 @@ import cp.player.app.ui.component.StateSurface
 import cp.player.app.ui.component.cpBounceClickable
 import cp.player.app.ui.component.PlaylistItem
 import cp.player.app.ui.component.PlaylistMenuActions
-import cp.player.app.ui.component.songContextMenuItems
 import cp.player.app.ui.component.songShareText
 import cp.player.app.ui.component.playlistShareText
 import cp.player.app.platform.isAndroidPlatform
@@ -92,6 +89,7 @@ import cp.player.app.platform.shareText
 import cp.player.app.ui.model.SearchScreenModel
 import cp.player.app.repository.SearchType
 import cp.player.app.ui.theme.CpShapes
+import cp.player.app.ui.util.DesktopShell
 import cp.player.core.music.isRemote
 import kotlinx.coroutines.launch
 
@@ -153,11 +151,19 @@ class SearchScreen(private val initialQuery: String = "") : RoutePage {
         //      无返回，桌面窗口标题也会停在「首页」）。
         val isRoutePage = LocalDisplayedRoutePage.current === this
 
+        // 窄屏触控（Android 手机或桌面手机预览窄屏）：采用 M3E 原生可展开搜索栏，
+        // 点击后全屏承接软键盘、实时建议与历史/热搜；桌面与平板宽屏保持原地直输与轻浮层，
+        // 避免进页面自动聚焦时弹出模态遮罩打断热搜/历史浏览。
+        val hasHardwareKeyboard = cp.player.app.ui.util.LocalHardwareKeyboardConnected.current
+        val useNativeFullScreenSearch = (isAndroidPlatform() && !hasHardwareKeyboard) || (DesktopShell.isMobileMode && !LocalIsExpanded.current)
+        var collapseSignal by remember { mutableIntStateOf(0) }
+
         // 桌面标题栏的全局搜索框把关键词投递到这里。它是唯一消费者（MainScreen 只负责切 tab，
         // 不消费），所以这里喂给 ScreenModel 后立刻置回 null。见 DesktopShell 的 KDoc。
         val pendingSearchQuery = cp.player.app.ui.util.DesktopShell.pendingSearchQuery
         androidx.compose.runtime.LaunchedEffect(pendingSearchQuery) {
             if (!pendingSearchQuery.isNullOrBlank()) {
+                collapseSignal++
                 model.search(pendingSearchQuery)
                 cp.player.app.ui.util.DesktopShell.pendingSearchQuery = null
             }
@@ -183,53 +189,261 @@ class SearchScreen(private val initialQuery: String = "") : RoutePage {
         val searchFocusRequester = remember { FocusRequester() }
         val focusManager = LocalFocusManager.current
         var fieldFocused by remember { mutableStateOf(false) }
-        // 桌面 / 宽屏平板进到搜索这一页就应当能直接打字（否则还得先在输入框里点一下）。
-        // ⚠️ 触屏不自动聚焦：进页面就弹软键盘，会把「最近搜索 / 热门搜索」整块顶掉一半。
-        LaunchedEffect(Unit) {
-            if (!isAndroidPlatform()) searchFocusRequester.requestFocus()
+        var highlightedSuggestionIndex by remember(state.suggestions) { mutableIntStateOf(-1) }
+        val searchSurfaceActive = cp.player.app.ui.util.LocalKeyboardSurfaceActive.current
+        var searchLaidOut by remember { mutableStateOf(false) }
+        val searchFocusEntry = remember(searchFocusRequester) {
+            cp.player.app.ui.util.PageSearchFocusRegistry.Entry(
+                surfaceActive = searchSurfaceActive && !useNativeFullScreenSearch,
+                isVisibleAndLaidOut = searchLaidOut,
+                onFocusSearch = { runCatching { searchFocusRequester.requestFocus() }.isSuccess },
+            )
+        }
+        SideEffect {
+            searchFocusEntry.surfaceActive = searchSurfaceActive && !useNativeFullScreenSearch
+            searchFocusEntry.isVisibleAndLaidOut = searchLaidOut
+        }
+        DisposableEffect(searchFocusEntry) {
+            cp.player.app.ui.util.PageSearchFocusRegistry.register(searchFocusEntry)
+            onDispose { cp.player.app.ui.util.PageSearchFocusRegistry.unregister(searchFocusEntry) }
+        }
+        val suggestionsVisible = !useNativeFullScreenSearch &&
+            fieldFocused &&
+            state.query.isNotBlank() &&
+            state.suggestions.isNotEmpty() &&
+            state.result == null
+        // 桌面 / 宽屏平板 / 接入硬件键盘的手机与平板进到搜索这一页就应当能直接打字（否则还得先点一下输入框）。
+        // ⚠️ 纯触屏全屏搜索模式不自动聚焦：进页面就弹软键盘或展开全屏会挡住热搜/历史。
+        LaunchedEffect(useNativeFullScreenSearch) {
+            if (!useNativeFullScreenSearch) searchFocusRequester.requestFocus()
         }
 
         // 正文整体收进一个 lambda，便于按上面两种角色决定是否套 CpRouteScaffold。
         val routeBody: @Composable (Modifier) -> Unit = { contentModifier ->
-        Column(contentModifier.fillMaxSize()) {
-            // 搜索框与建议下拉共用一层容器，宽度按 [CpSpacing.pageMaxWidth] 收口、居中 ——
-            // ⚠️ `widthIn` 必须写在 `fillMaxWidth` **之前**，否则后者先把约束钉死、前者是空操作。
-            // 建议下拉浮层容器
-            Box(
-                Modifier
-                    // 浮层要盖住下方所有兄弟（类型切换行、结果列表）—— 本 Box 是 Column 的
-                    // 第一个孩子，**绘制顺序在后续兄弟之前**，不加 zIndex 的话「热门搜索 /
-                    // 搜索结果」的文字会画在下拉上面（离屏渲染抓出来的）。zIndex 不影响布局。
-                    .zIndex(1f)
-                    .widthIn(max = CpSpacing.pageMaxWidth)
-                    .fillMaxWidth()
-                    .height(CpSearchFieldHeight)
-                    .align(Alignment.CenterHorizontally)
-                    .padding(
-                        start = CpSpacing.pageHorizontal,
-                        end = CpSpacing.pageHorizontal,
-                        top = SearchFieldTopPadding,
-                    ),
-            ) {
-                CpSearchField(
-                    query = state.query,
-                    onQueryChange = model::setQuery,
-                    onSubmit = { model.search() },
-                    onFocusChange = { fieldFocused = it },
-                    focusRequester = searchFocusRequester,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (fieldFocused && state.query.isNotBlank() && state.suggestions.isNotEmpty() && state.result == null) {
-                    CpSearchSuggestionPanel(
+        Column(
+            contentModifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    searchLaidOut = coords.isAttached && coords.size.width > 0 && coords.size.height > 0
+                },
+        ) {
+            if (useNativeFullScreenSearch) {
+                Box(
+                    Modifier
+                        .widthIn(max = CpSpacing.pageMaxWidth)
+                        .fillMaxWidth()
+                        .align(Alignment.CenterHorizontally)
+                        .padding(
+                            start = CpSpacing.pageHorizontal,
+                            end = CpSpacing.pageHorizontal,
+                            top = 6.dp,
+                        ),
+                ) {
+                    CpNativeSearchBar(
+                        query = state.query,
+                        onQueryChange = model::setQuery,
+                        onSubmit = { submitted -> model.search(submitted) },
+                        collapseSignal = collapseSignal,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { collapse ->
+                        LazyScrollColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                horizontal = CpSpacing.pageHorizontal,
+                                vertical = 12.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
+                        ) {
+                            when {
+                                state.query.isNotBlank() && state.suggestions.isNotEmpty() -> {
+                                    items(state.suggestions.size) { index ->
+                                        val suggestion = state.suggestions[index]
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(MaterialTheme.shapes.medium)
+                                                .clickable {
+                                                    collapse()
+                                                    model.search(suggestion)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Search,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Spacer(Modifier.width(14.dp))
+                                            CpText(
+                                                suggestion,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                                state.query.isBlank() -> {
+                                    if (state.searchHistory.isNotEmpty()) {
+                                        item {
+                                            SectionHeader(
+                                                title = "最近搜索",
+                                                action = {
+                                                    TextButton(onClick = {
+                                                        confirm.request(
+                                                            title = "清空搜索历史",
+                                                            message = "确定清空全部 ${state.searchHistory.size} 条搜索记录吗？",
+                                                            confirmLabel = "清空",
+                                                            onConfirm = model::clearHistory,
+                                                        )
+                                                    }) { CpText("清空") }
+                                                },
+                                            )
+                                        }
+                                        item {
+                                            SearchHistoryFlow(
+                                                history = state.searchHistory,
+                                                expanded = historyExpanded,
+                                                onSearch = { keyword ->
+                                                    collapse()
+                                                    model.search(keyword)
+                                                },
+                                                onExpand = { historyExpanded = true },
+                                                onCollapse = { historyExpanded = false },
+                                            )
+                                        }
+                                        item { Spacer(Modifier.height(CpSpacing.section)) }
+                                    }
+                                    if (state.hotSearches.isNotEmpty()) {
+                                        item { SectionHeader(title = "热门搜索") }
+                                        items(state.hotSearches.size) { index ->
+                                            val hot = state.hotSearches[index]
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(MaterialTheme.shapes.medium)
+                                                    .clickable {
+                                                        collapse()
+                                                        model.search(hot.keyword)
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                CpText(
+                                                    "${index + 1}",
+                                                    modifier = Modifier.width(28.dp),
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = if (index < 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Column(Modifier.weight(1f)) {
+                                                    CpText(hot.keyword, maxLines = 1)
+                                                    if (hot.description.isNotBlank()) {
+                                                        CpText(
+                                                            hot.description,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 2,
+                                                        )
+                                                    }
+                                                }
+                                                Icon(
+                                                    Icons.AutoMirrored.Filled.TrendingUp,
+                                                    null,
+                                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    item {
+                                        ContentState(
+                                            title = "按搜索键查找结果",
+                                            message = "将从当前音源搜索「${state.query.trim()}」",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 搜索框与建议下拉共用一层容器，宽度按 [CpSpacing.pageMaxWidth] 收口、居中 ——
+                // ⚠️ `widthIn` 必须写在 `fillMaxWidth` **之前**，否则后者先把约束钉死、前者是空操作。
+                // `padding` 放在 `height` 之前，使外层留足 12dp 顶距、内层精确保有 52dp 输入框高。
+                Box(
+                    Modifier
+                        // 浮层要盖住下方所有兄弟（类型切换行、结果列表）—— 本 Box 是 Column 的
+                        // 第一个孩子，**绘制顺序在后续兄弟之前**，不加 zIndex 的话「热门搜索 /
+                        // 搜索结果」的文字会画在下拉上面（离屏渲染抓出来的）。zIndex 不影响布局。
+                        .zIndex(1f)
+                        .widthIn(max = CpSpacing.pageMaxWidth)
+                        .fillMaxWidth()
+                        .padding(
+                            start = CpSpacing.pageHorizontal,
+                            end = CpSpacing.pageHorizontal,
+                            top = SearchFieldTopPadding,
+                        )
+                        .height(CpSearchFieldHeight)
+                        .align(Alignment.CenterHorizontally),
+                ) {
+                    CpSearchField(
+                        query = state.query,
+                        onQueryChange = model::setQuery,
+                        onSubmit = {
+                            val target = if (suggestionsVisible && highlightedSuggestionIndex in state.suggestions.indices) {
+                                state.suggestions[highlightedSuggestionIndex]
+                            } else {
+                                state.query
+                            }
+                            focusManager.clearFocus()
+                            model.search(target)
+                        },
+                        onFocusChange = {
+                            fieldFocused = it
+                            if (!it) highlightedSuggestionIndex = -1
+                        },
+                        focusRequester = searchFocusRequester,
+                        onNavigateSuggestion = { delta ->
+                            if (!suggestionsVisible) return@CpSearchField false
+                            val size = state.suggestions.size
+                            highlightedSuggestionIndex = when {
+                                highlightedSuggestionIndex == -1 && delta > 0 -> 0
+                                highlightedSuggestionIndex == -1 && delta < 0 -> size - 1
+                                else -> (highlightedSuggestionIndex + delta + size) % size
+                            }
+                            true
+                        },
+                        onEscape = {
+                            when {
+                                suggestionsVisible -> {
+                                    highlightedSuggestionIndex = -1
+                                    focusManager.clearFocus()
+                                    true
+                                }
+                                state.query.isNotEmpty() -> {
+                                    model.setQuery("")
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    CpAnimatedSuggestionDropdown(
+                        visible = suggestionsVisible,
                         suggestions = state.suggestions,
+                        highlightedIndex = highlightedSuggestionIndex,
                         onPick = { picked ->
                             // 先收焦点再搜索：下拉的显示判据就是「输入框有焦点」，
                             // 不收的话它会一直浮在结果列表上面。
                             focusManager.clearFocus()
                             model.search(picked)
                         },
-                        // 从搜索框下沿再往下浮 6dp —— 不贴着框底，才看得出是两个层次。
-                        modifier = Modifier.fillMaxWidth().offset(y = CpSearchFieldHeight + 6.dp),
+                        // 从搜索框下沿往下浮 4dp —— 贴合 M3E DockedSearchBarWithGap 的微距层次感。
+                        modifier = Modifier.fillMaxWidth().offset(y = CpSearchFieldHeight + 4.dp),
                     )
                 }
             }
@@ -307,7 +521,7 @@ class SearchScreen(private val initialQuery: String = "") : RoutePage {
                             message = state.error,
                             error = true,
                             actionLabel = "重试",
-                            onAction = { model.search(type = state.searchType) },
+                            onAction = { model.search(type = state.searchType) }
                         )
                     }
                     state.result == null -> {
@@ -349,17 +563,46 @@ class SearchScreen(private val initialQuery: String = "") : RoutePage {
                                 }
                             }
                             if (state.query.isBlank()) {
+                                // 区块间距：两块之间必须是**区块**级的空白（28dp），不是行间距（4dp）。
+                                // 原先两块只隔 12dp，最近搜索的最后一条与「热门搜索」标题几乎贴在一起，
+                                // 读起来像同一个列表的两个标题。
+                                // ⚠️ 只在上面那块真的画出来时才补 —— 否则页面顶部会多一段空。
                                 if (state.searchHistory.isNotEmpty()) {
                                     item { Spacer(Modifier.height(CpSpacing.section)) }
                                 }
+                                item { SectionHeader(title = "热门搜索") }
+                                items(state.hotSearches.size) { index ->
+                                    val hot = state.hotSearches[index]
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable { model.search(hot.keyword) }.padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        CpText(
+                                            "${index + 1}",
+                                            modifier = Modifier.width(28.dp),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (index < 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            CpText(hot.keyword, maxLines = 1)
+                                            if (hot.description.isNotBlank()) {
+                                                // 热词说明是「这个词指什么」的唯一解释（常带
+                                                // 歌手 / 专辑 / 事件），单行会把关键部分裁掉。
+                                                CpText(
+                                                    hot.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 2,
+                                                )
+                                            }
+                                        }
+                                        Icon(Icons.AutoMirrored.Filled.TrendingUp, null, tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                                    }
+                                }
                                 item {
-                                    SearchExploreCard(
-                                        selectedType = state.searchType,
-                                        onPickType = { type ->
-                                            model.selectSearchType(type)
-                                            searchFocusRequester.requestFocus()
-                                        },
-                                        onFocusSearch = { searchFocusRequester.requestFocus() },
+                                    ContentState(
+                                        title = "发现下一首喜欢的音乐",
+                                        message = "输入关键词后按搜索键",
+                                        modifier = Modifier.padding(top = 20.dp),
                                     )
                                 }
                             }
@@ -425,41 +668,39 @@ class SearchScreen(private val initialQuery: String = "") : RoutePage {
                                             },
                                             onOptionsClick = { selectedTrack = track },
                                             // 桌面端右键菜单：动作集合与 SongOptionsSheet 对齐
-                                            contextMenu = songContextMenuItems(
-                                                SongMenuActions(
-                                                    onPlay = {
-                                                        CoverFlight.play(track.id, track.coverUrl)
-                                                        scope.launch { AppModel.playback.playQueue(result.songs.map { toMediaId(it.id) }, index) }
-                                                    },
-                                                    onPlayMv = track.mvId?.takeIf { it > 0 }?.let { mvId ->
-                                                        { navigator.push(AppRoute.VideoPlayer("netease://mv/$mvId", title = "${track.name} - MV")) }
-                                                    },
-                                                    isFavorite = track.id in likedIds,
-                                                    onToggleFavorite = {
-                                                        scope.launch {
-                                                            val target = track.id !in likedIds
-                                                            val mediaId = toMediaId(track.id)
-                                                            if (mediaId.startsWith("local://")) {
-                                                                AppModel.toggleFavoriteOf(mediaId)
-                                                            } else {
-                                                                AppModel.playback.toggleFavoriteFor(mediaId)
-                                                            }
-                                                            cp.player.app.ui.util.UiEvents.notify(if (target) "已收藏" else "已取消收藏")
+                                            actions = SongMenuActions(
+                                                onPlay = {
+                                                    CoverFlight.play(track.id, track.coverUrl)
+                                                    scope.launch { AppModel.playback.playQueue(result.songs.map { toMediaId(it.id) }, index) }
+                                                },
+                                                onPlayMv = track.mvId?.takeIf { it > 0 }?.let { mvId ->
+                                                    { navigator.push(AppRoute.VideoPlayer("netease://mv/$mvId", title = "${track.name} - MV")) }
+                                                },
+                                                isFavorite = track.id in likedIds,
+                                                onToggleFavorite = {
+                                                    scope.launch {
+                                                        val target = track.id !in likedIds
+                                                        val mediaId = toMediaId(track.id)
+                                                        if (mediaId.startsWith("local://")) {
+                                                            AppModel.toggleFavoriteOf(mediaId)
+                                                        } else {
+                                                            AppModel.playback.toggleFavoriteFor(mediaId)
                                                         }
-                                                    },
-                                                    onAddToQueue = {
-                                                        scope.launch { AppModel.playback.addToQueue(toMediaId(track.id)) }
-                                                        cp.player.app.ui.util.UiEvents.notify("已加入播放队列")
-                                                    },
-                                                    onPlayNext = {
-                                                        scope.launch { AppModel.playback.addNextToQueue(toMediaId(track.id)) }
-                                                        cp.player.app.ui.util.UiEvents.notify("将在下一首播放")
-                                                    },
-                                                    isDownloaded = AppModel.isDownloaded(track.id),
-                                                    onDownload = { AppModel.downloadTrack(track) },
-                                                    onAddToPlaylist = { addToPlaylistTrack = track },
-                                                    onShare = { shareText(songShareText(track)) },
-                                                )
+                                                        cp.player.app.ui.util.UiEvents.notify(if (target) "已收藏" else "已取消收藏")
+                                                    }
+                                                },
+                                                onAddToQueue = {
+                                                    scope.launch { AppModel.playback.addToQueue(toMediaId(track.id)) }
+                                                    cp.player.app.ui.util.UiEvents.notify("已加入播放队列")
+                                                },
+                                                onPlayNext = {
+                                                    scope.launch { AppModel.playback.addNextToQueue(toMediaId(track.id)) }
+                                                    cp.player.app.ui.util.UiEvents.notify("将在下一首播放")
+                                                },
+                                                isDownloaded = AppModel.isDownloaded(track.id),
+                                                onDownload = { AppModel.downloadTrack(track) },
+                                                onAddToPlaylist = { addToPlaylistTrack = track },
+                                                onShare = { shareText(songShareText(track)) },
                                             ),
                                         )
                                     }
@@ -484,7 +725,9 @@ class SearchScreen(private val initialQuery: String = "") : RoutePage {
                                                     playlistOptionsTarget = null
                                                 },
                                                 onDownload = {
-                                                    playlistActions.downloadPlaylist(playlist, s)
+                                                    confirm.requestDownloadAll(s, playlist.name, playlist.trackCount) {
+                                                        playlistActions.downloadPlaylist(playlist, s)
+                                                    }
                                                     playlistOptionsTarget = null
                                                 },
                                                 onShare = {
@@ -538,33 +781,33 @@ class SearchScreen(private val initialQuery: String = "") : RoutePage {
         selectedTrack?.let { track ->
             cp.player.app.ui.component.SongOptionsSheet(
                 songName = track.name,
+                artistName = track.artist,
+                coverUrl = track.coverUrl,
                 albumName = track.album,
                 albumId = track.albumId,
-                artistName = track.artist,
                 artists = track.artists,
-                coverUrl = track.coverUrl,
                 isFavorite = track.id in likedIds,
                 isDownloaded = AppModel.isDownloaded(track.id),
                 onDismiss = { selectedTrack = null },
                 onPlay = {
                     CoverFlight.play(track.id, track.coverUrl)
                     scope.launch {
-                        AppModel.playback.playQueue(listOf(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)), startIndex = 0)
+                        AppModel.playback.playQueue(listOf("$provider://song/${track.id}"), startIndex = 0)
                     }
                 },
                 onToggleFavorite = {
                     scope.launch {
                         val target = track.id !in likedIds
-                        AppModel.playback.toggleFavoriteFor(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider))
+                        AppModel.playback.toggleFavoriteFor("$provider://song/${track.id}")
                         cp.player.app.ui.util.UiEvents.notify(if (target) "已收藏" else "已取消收藏")
                     }
                 },
                 onAddToQueue = {
-                    scope.launch { AppModel.playback.addToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
+                    scope.launch { AppModel.playback.addToQueue("$provider://song/${track.id}") }
                     cp.player.app.ui.util.UiEvents.notify("已加入播放队列")
                 },
                 onPlayNext = {
-                    scope.launch { AppModel.playback.addNextToQueue(cp.player.core.music.CPMediaId.toCanonicalMediaId(track.id, provider)) }
+                    scope.launch { AppModel.playback.addNextToQueue("$provider://song/${track.id}") }
                     cp.player.app.ui.util.UiEvents.notify("将在下一首播放")
                 },
                 onAddToPlaylist = { addToPlaylistTrack = track },
@@ -609,7 +852,9 @@ class SearchScreen(private val initialQuery: String = "") : RoutePage {
                     playlistOptionsTarget = null
                 },
                 onDownload = {
-                    playlistActions.downloadPlaylist(playlist, s)
+                    confirm.requestDownloadAll(s, playlist.name, playlist.trackCount) {
+                        playlistActions.downloadPlaylist(playlist, s)
+                    }
                     playlistOptionsTarget = null
                 },
                 onShare = { shareText(playlistShareText(playlist.resourceId, playlist.name)) },
@@ -715,116 +960,5 @@ private fun SearchHistoryMoreCard(
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             maxLines = 1,
         )
-    }
-}
-
-/**
- * M3 Expressive 搜索引导卡片：关闭热门搜索后替代热搜榜，展示 MorphingShape 装饰徽章与搜索范围快捷入口。
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SearchExploreCard(
-    selectedType: Int,
-    onPickType: (Int) -> Unit,
-    onFocusSearch: () -> Unit,
-) {
-    ElevatedCard(
-        onClick = onFocusSearch,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.elevatedCardColors(containerColor = cpCardSurface()),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
-                    modifier = Modifier.size(52.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MorphingShape(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.GraphicEq,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    CpText(
-                        text = "发现下一首喜欢的音乐",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    CpText(
-                        text = "选择分类或直接输入歌名、歌手与专辑",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                    )
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val quickScopes = listOf(
-                    Triple(SearchType.SONG, "搜单曲", Icons.Filled.MusicNote),
-                    Triple(SearchType.ARTIST, "搜歌手", Icons.Filled.Person),
-                    Triple(SearchType.ALBUM, "搜专辑", Icons.Filled.Album),
-                    Triple(SearchType.PLAYLIST, "搜歌单", Icons.Filled.QueueMusic),
-                )
-                quickScopes.forEach { (type, label, icon) ->
-                    val isActive = selectedType == type
-                    AssistChip(
-                        onClick = { onPickType(type) },
-                        label = {
-                            CpText(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isActive) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = if (isActive) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        },
-                        shape = if (isActive) CpShapes.full else MaterialTheme.shapes.medium,
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = if (isActive) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                cpNestedSurface()
-                            },
-                        ),
-                        border = null,
-                    )
-                }
-            }
-        }
     }
 }

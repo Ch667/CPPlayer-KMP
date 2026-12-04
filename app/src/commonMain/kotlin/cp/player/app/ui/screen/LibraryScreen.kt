@@ -241,7 +241,7 @@ private fun LibraryScreenContent(model: LibraryScreenModel) {
                 onInsights = { navigator.push(AppRoute.Insights()) },
                 onDownloads = { navigator.push(AppRoute.Downloads()) },
                 onLocal = { navigator.push(AppRoute.LocalLibrary()) },
-                onCloud = { navigator.push(AppRoute.CloudDrive()) },
+                onCloud = { navigator.push(AppRoute.CloudDrive) },
                 onAlbumWall = { navigator.push(AppRoute.AlbumWall(initialSource = "library")) },
                 onOpenAlbum = { album -> navigator.push(AppRoute.AlbumDetail(album.resourceId)) },
                 onRetry = model::refresh,

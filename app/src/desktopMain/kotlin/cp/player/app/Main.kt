@@ -1,6 +1,7 @@
 package cp.player.app
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -12,6 +13,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
@@ -48,31 +51,23 @@ import cp.player.app.platform.WindowDecorChoice
 import cp.player.app.platform.WindowsWindowCorners
 import cp.player.app.platform.WindowsNvapiVrr
 import cp.player.app.platform.WindowsSmtcControls
+import cp.player.app.platform.desktopPlatform
 import cp.player.app.platform.installDesktopImageCacheLimit
 import cp.player.app.monitoring.DesktopMonitoring
 import cp.player.app.ui.component.DesktopTitleBar
 import cp.player.app.ui.component.DesktopCloseDialog
 import cp.player.app.ui.component.DesktopMiniPlayer
 import cp.player.app.ui.util.DesktopShell
-import cp.player.app.ui.util.next
 import cp.player.app.ui.util.popToMainShell
 import cp.player.app.version.AppVersion
 import cp.player.core.MusicBackend
 import cp.player.core.music.TrackSummary
 import cp.player.core.playback.DesktopHiResEngine
-import cp.player.core.playback.PlaybackController
-import cp.player.core.playback.PlaybackUiState
 import cp.player.core.provider.typed.QuickJsWarmup
 import cp.player.app.ui.navigation.socialNavigationState
-import cp.player.app.ui.util.SeekAvailability
-import cp.player.app.shortcut.ShortcutAction
 import cp.player.core.util.PlatformContext
 import cp.player.core.util.defaultSettingsStorage
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -97,9 +92,6 @@ private val DefaultWindowSize = DpSize(1320.dp, 860.dp)
 
 /** 手机版界面预览默认尺寸：现代主流手机屏幕比例（约 20:9，如 412x892dp），处于 Compact 紧凑宽度。 */
 private val MobilePreviewDefaultWindowSize = DpSize(412.dp, 892.dp)
-
-/** 方向键快进/快退步长。 */
-private const val SeekStepMs = 5_000L
 
 /** 窗口尺寸落盘前的静默期：拖动过程中尺寸每帧都在变，停稳了再写。 */
 private const val WindowSizeSaveDelayMs = 400L
@@ -136,16 +128,24 @@ private val WindowEdgeHairlineInk = Color(0x1A808080)
  * 而 Compose 的 dp 与系统缩放同一把尺，所以两层圆弧能对得上。
  * 画在内容的绘制末尾，纯绘制、不参与布局，不会挤动任何页面。
  */
-private fun Modifier.windowEdgeHairline(): Modifier = drawWithContent {
-    drawContent()
-    val stroke = 1.dp.toPx()
-    drawRoundRect(
-        color = WindowEdgeHairlineInk,
-        topLeft = Offset(stroke / 2f, stroke / 2f),
-        size = Size(size.width - stroke, size.height - stroke),
-        cornerRadius = CornerRadius(8.dp.toPx() - stroke / 2f),
-        style = Stroke(width = stroke),
-    )
+private fun Modifier.windowEdgeHairline(cornerRadiusDp: Float = 8f): Modifier {
+    val clipped = if (WindowDecorChoice.isMacOsWindowChrome() && cornerRadiusDp > 0f) {
+        this.clip(RoundedCornerShape(cornerRadiusDp.dp))
+    } else {
+        this
+    }
+    return clipped.drawWithContent {
+        drawContent()
+        if (cornerRadiusDp <= 0f) return@drawWithContent
+        val stroke = 1.dp.toPx()
+        drawRoundRect(
+            color = WindowEdgeHairlineInk,
+            topLeft = Offset(stroke / 2f, stroke / 2f),
+            size = Size(size.width - stroke, size.height - stroke),
+            cornerRadius = CornerRadius((cornerRadiusDp.dp.toPx() - stroke / 2f).coerceAtLeast(0f)),
+            style = Stroke(width = stroke),
+        )
+    }
 }
 
 private fun Modifier.skiaLifecycleAfterFrame(): Modifier = drawWithContent {
@@ -246,7 +246,11 @@ fun runDesktopApp(args: Array<String> = emptyArray(), isMobilePreview: Boolean =
 
         // 关窗行为：ASK（每次问）/ TRAY（最小化到托盘）/ EXIT（直接退出）。
         // 用户勾过「不再提示」的选择会被记住（见 DesktopCloseBehavior）。
-        var closeBehavior by remember { mutableStateOf(DesktopCloseBehavior.load()) }
+        // 桌面快捷方式等临时预览启动可通过 -Dcp.player.forceExitOnClose=true 强制关闭即退出，不改写持久化设置。
+        val forceExitOnClose = System.getProperty("cp.player.forceExitOnClose") == "true"
+        var closeBehavior by remember {
+            mutableStateOf(if (forceExitOnClose) DesktopCloseBehavior.EXIT else DesktopCloseBehavior.load())
+        }
         var showCloseDialog by remember { mutableStateOf(false) }
         var dontAskAgain by remember { mutableStateOf(false) }
         // 关窗回调定义在 `DecoratedWindow(...)` 的参数位置上，那里拿不到窗口句柄，
@@ -338,7 +342,14 @@ fun runDesktopApp(args: Array<String> = emptyArray(), isMobilePreview: Boolean =
             icon = AppWindowIcon.painter,
             alwaysOnTop = isMiniMode && isMiniPinned,
             resizable = !isMiniMode,
-            onKeyEvent = ::handleDesktopShortcut,
+            onKeyEvent = { event ->
+                handleMacosWindowShortcut(
+                    event = event,
+                    windowState = windowState,
+                    onCloseWindow = requestClose,
+                    onQuit = ::exitApplication,
+                ) || handleDesktopShortcut(event)
+            },
             // ⚠️ 固定 `undecorated = true`：Tao 后端下 `false` 时 Nucleus 会在窗口
             // 顶部再画一套 CSD 标题栏（最小化 / 最大化 / 关闭），与 DesktopTitleBar
             // 的三颗窗口钮**叠在同一位置** —— 点击落到哪一层取决于绘制顺序。
@@ -365,6 +376,7 @@ fun runDesktopApp(args: Array<String> = emptyArray(), isMobilePreview: Boolean =
             // 原来的 AWT 路有一模一样的调用，Tao 迁移时被连带删掉了，才出现「圆角没了」。
             // 窗口 map 出来之前按 PID 找不到句柄，所以带重试；试满就放弃（圆角只是外观）。
             LaunchedEffect(Unit) {
+                if (desktopPlatform() != "windows") return@LaunchedEffect
                 repeat(WindowCornerRetryAttempts) {
                     if (WindowsWindowCorners.applyRoundCorners()) return@LaunchedEffect
                     delay(WindowCornerRetryDelayMs)
@@ -460,23 +472,33 @@ fun runDesktopApp(args: Array<String> = emptyArray(), isMobilePreview: Boolean =
 
             if (isMiniMode) {
                 AppTheme {
-                    DesktopMiniPlayer(
-                        taoWindow = taoWindow,
-                        onRestore = { DesktopShell.isMiniMode = false },
-                        onMinimize = {
-                            if (DesktopTrayState.ensureInstalled()) {
-                                hideToTray()
-                            } else {
-                                windowState.isMinimized = true
-                            }
-                        },
-                        onClose = requestClose,
-                        modifier = Modifier.skiaLifecycleAfterFrame(),
-                    )
+                    cp.player.app.ui.theme.MiniPlayerCoverThemeHost {
+                        DesktopMiniPlayer(
+                            taoWindow = taoWindow,
+                            onRestore = { DesktopShell.isMiniMode = false },
+                            onMinimize = {
+                                if (DesktopTrayState.ensureInstalled()) {
+                                    hideToTray()
+                                } else {
+                                    windowState.isMinimized = true
+                                }
+                            },
+                            onClose = requestClose,
+                            modifier = Modifier.skiaLifecycleAfterFrame(),
+                        )
+                    }
                 }
             } else {
+                val cornerRadiusDp = if (WindowDecorChoice.isMacOsWindowChrome()) {
+                    WindowDecorChoice.macOsCornerRadiusDp(
+                        windowState.placement == WindowPlacement.Maximized ||
+                            windowState.placement == WindowPlacement.Fullscreen,
+                    )
+                } else {
+                    8f
+                }
                 androidx.compose.foundation.layout.Column(
-                    androidx.compose.ui.Modifier.fillMaxSize().windowEdgeHairline().skiaLifecycleAfterFrame(),
+                    androidx.compose.ui.Modifier.fillMaxSize().windowEdgeHairline(cornerRadiusDp).skiaLifecycleAfterFrame(),
                 ) {
                     if (isMobileMode) {
                         cp.player.app.ui.component.MobilePreviewTitleBar(
@@ -688,6 +710,52 @@ private fun windowTitleOf(track: TrackSummary?, isMobilePreview: Boolean = false
 }
 
 /**
+ * macOS 系统级窗口与宿主快捷键（在用户自定义快捷键之前拦截）。
+ *
+ * - `⌘ + Q`：退出应用
+ * - `⌘ + W`：关闭/隐藏当前窗口（走统一的 [onCloseWindow] 策略）
+ * - `⌘ + M` / `⌘ + H`：最小化窗口
+ * - `Ctrl + ⌘ + F`：切换原生全屏 / 浮动窗口
+ */
+private fun handleMacosWindowShortcut(
+    event: KeyEvent,
+    windowState: androidx.compose.ui.window.WindowState,
+    onCloseWindow: () -> Unit,
+    onQuit: () -> Unit,
+): Boolean {
+    if (desktopPlatform() != "macos" || event.type != KeyEventType.KeyDown) return false
+    if (!event.isMetaPressed || event.isAltPressed || event.isShiftPressed) return false
+    if (!event.isCtrlPressed) {
+        return when (event.key) {
+            androidx.compose.ui.input.key.Key.Q -> {
+                onQuit()
+                true
+            }
+            androidx.compose.ui.input.key.Key.W -> {
+                onCloseWindow()
+                true
+            }
+            androidx.compose.ui.input.key.Key.M,
+            androidx.compose.ui.input.key.Key.H,
+            -> {
+                windowState.isMinimized = true
+                true
+            }
+            else -> false
+        }
+    }
+    if (event.key == androidx.compose.ui.input.key.Key.F) {
+        windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) {
+            WindowPlacement.Floating
+        } else {
+            WindowPlacement.Fullscreen
+        }
+        return true
+    }
+    return false
+}
+
+/**
  * 桌面全局快捷键。
  *
  * 键位**不在这里写死** —— 全部来自 `AppModel`（声明见 `cp.player.app.shortcut.ShortcutAction`，
@@ -703,76 +771,11 @@ private fun handleDesktopShortcut(event: KeyEvent): Boolean {
         DesktopShell.isMobileMode = !DesktopShell.isMobileMode
         return true
     }
-    val action = AppModel.matchShortcut(event) ?: return false
-
-    // 返回键（默认 Esc）等价于安卓返回键，由各页面通过 BackHandler 注册处理器。
-    // 它刻意**不**依赖后端是否就绪：启动过程中按 Esc 也应该能退。
-    if (action == ShortcutAction.BACK) return DesktopBackDispatcher.dispatch()
-
-    if (!AppModel.initialized.value) return false
-    val controller = AppModel.playback
-    return performShortcutAction(action, controller, controller.state.value)
-}
-
-/**
- * 执行一个快捷键动作。
- *
- * @return 是否消费这次按键。**没有可做的事就返回 false**（例如没在播放「收藏」），
- *   把事件让给系统的其它处理器 —— 静默吞掉会让用户以为快捷键坏了。
- */
-private fun performShortcutAction(
-    action: ShortcutAction,
-    controller: PlaybackController,
-    state: PlaybackUiState,
-): Boolean = when (action) {
-    ShortcutAction.PLAY_PAUSE -> { controller.togglePlayPause(); true }
-    ShortcutAction.PREV_TRACK -> { controller.skipPrevious(); true }
-    ShortcutAction.NEXT_TRACK -> { controller.skipNext(); true }
-    ShortcutAction.SEEK_BACKWARD -> seekBy(controller, state, -SeekStepMs)
-    ShortcutAction.SEEK_FORWARD -> seekBy(controller, state, SeekStepMs)
-    ShortcutAction.TOGGLE_SHUFFLE -> { controller.toggleShuffle(); true }
-    ShortcutAction.CYCLE_REPEAT -> { controller.setRepeatMode(state.repeatMode.next()); true }
-    ShortcutAction.TOGGLE_FAVORITE -> if (state.currentTrack == null) {
-        false
-    } else {
-        // `toggleFavorite()` 是 suspend（乐观更新 + 失败回滚），按键回调是同步的，
-        // 所以丢给 [shortcutScope]。作用域挂在桌面 UI 线程（`Dispatchers.Main` = Swing EDT），
-        // 与 `MusicBackend.backendScope` 同一口径，播放状态的读写天然串行。
-        shortcutScope.launch { runCatching { controller.toggleFavorite() } }
-        true
-    }
-    ShortcutAction.OPEN_SETTINGS -> {
-        // ⚠️ 不能直接置 `settingsRequested`：`MainScreen` 被 push 出去的路由页盖住后已经
-        // 离开组合，指令没人消费、还会残留成 true。走这条「先弹回主壳层」的指令，
-        // 由 `App.kt` 的根 Navigator 按顺序执行（理由见 `DesktopShell.openSettingsFromShortcut`）。
-        cp.player.app.ui.util.DesktopShell.openSettingsFromShortcut = true
-        true
-    }
-    // BACK 在上面就分流了；补这条只是为了让 `when` 穷尽，将来加动作时编译器能提醒。
-    ShortcutAction.BACK -> DesktopBackDispatcher.dispatch()
-}
-
-/**
- * 快捷键里 suspend 动作（收藏）用的作用域。
- *
- * 刻意不用 `GlobalScope`：需要一个能被整体取消的父作用域，避免进程退出时还挂着回调。
- * `Dispatchers.Main` 在桌面就是 Swing EDT，与播放状态的写入方同一条线程。
- */
-private val shortcutScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-/**
- * 相对当前位置 seek。
- *
- * 时长未知（流媒体元信息未到、直播流）时返回 false 不消费按键——
- * 滑条本身就是禁用的，这里抢走按键只会让用户以为快捷键坏了。
- * 判定复用 [SeekAvailability.isSeekable]，与两处滑条保持同一份规则。
- */
-private fun seekBy(controller: PlaybackController, state: PlaybackUiState, deltaMs: Long): Boolean {
-    val duration = state.durationMs
-    // 无损曲后台落盘期间也一并拦下：引擎放的是不可定位的流，发了也不会动。
-    if (!SeekAvailability.isSeekable(duration, state.isLocalizing)) return false
-    controller.seekTo((state.positionMs + deltaMs).coerceIn(0L, duration))
-    return true
+    return cp.player.app.shortcut.dispatchAppShortcut(
+        event = event,
+        hasHardwareKeyboard = true,
+        requireInitialized = true,
+    )
 }
 
 /**

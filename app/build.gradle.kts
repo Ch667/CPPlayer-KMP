@@ -60,13 +60,21 @@ val appDescription: String = "Cross-platform music player (Material 3 Expressive
 val cpPackageName = "CPPlayer"
 
 // ---------------------------------------------------------------------------
-// JetBrains Runtime (JBR) —— 换运行时的唯一目的是**原生窗口拖动**。
+// JetBrains Runtime (JBR) —— 只是「打进产物的 JVM」，**不再是为了原生窗口拖动**。
 //
-// 走 `compose.desktop.application.javaHome` 把 JBR 打进 jpackage 产物之后，
-// `WindowDraggableArea` 会从 `StandardMoveHandler`（AWT MouseListener 软件移动）
-// 升级到 `JbrMoveHandler`（原生 `WindowMove`），从而拿到**贴边吸附 / 拖出还原 /
-// 拖动跟手**。选择点是 Compose 内部的
-// `com.jetbrains.JBR.isWindowMoveSupported()` 二选一（已 javap 核实），应用侧改不了。
+// 旧理由已作废：原先换 JBR 是为了让 Compose 的 `WindowDraggableArea` 从
+// `StandardMoveHandler`（AWT MouseListener 软件移动）升级到 `JbrMoveHandler`
+// （原生 `WindowMove`：贴边吸附 / 拖出还原 / 1:1 跟手）。但 Nucleus 3.0 已移除
+// AWT 窗口后端（见提交 1cd3b81b / ee7e76b1），应用自身也不再引用任何
+// `java.awt` / `javax.swing` / `javax.imageio`；窗口由 Tao 创建，标题栏与拖拽、
+// 双击最大化、缩放边框全由自绘 `DesktopTitleBar` + `ResizeFrameDecoration` 负责。
+// JbrMoveHandler 必须装在 `java.awt.Window` 上，Tao 后端下永远选不到
+// （`Main.kt` 保留三态枚举只用于日志与历史配置兼容）。
+//
+// 现在保留 JBR 的唯一理由（见文件末尾 afterEvaluate）：让本地 run 家族与打包
+// 产物跑同一个运行时，避免字体回退 / Skia 渲染在开发态与发行版之间不一致。
+// 这是「前后一致」的约束，不是 JBR 的独有能力 —— 要换厂商（如 OpenJ9）需要
+// 同时改这里和 run 家族的指向，并实测字体 / 渲染一致性。
 //
 // ⚠️ 三条硬约束：
 //   1. **版本钉死 21**（不是 JBR 25）：`:app` 的 desktop `jvmTarget` 就是 JVM_21，
@@ -107,9 +115,24 @@ private val hostJbrPlatform: String? = run {
     when {
         os.contains("win") -> "windows"
         os.contains("linux") -> "linux"
-        else -> null // macOS 未支持：本仓库的 desktop 产物只有 Msi / Deb。
+        // macOS：暂不钉 JBR —— 直接在 macOS 宿主上用当前 JDK 构建，
+        // jpackage Dmg 会自带该 JDK 的 jlink 运行时。要换 JBR 时在这里补
+        // osx-x64 / osx-aarch64 两种归档与实测 sha256，不能靠猜测哈希。
+        else -> null
     }
 }
+
+// ---------------------------------------------------------------------------
+// Linux 发行版运行时：IBM Semeru OpenJ9 25（最小 jlink 镜像）。
+// 与 Windows 的 JBR / GraalVM Native Image 完全独立，只在 Linux 生效。
+// tag / 文件名 / sha256 三者钉死；哈希取自官方 .sha256.txt（2026-11-29 实测同值），
+// 构建期不再联网取 sidecar，避免「自己证明自己」式校验。
+// ---------------------------------------------------------------------------
+private val openJ9Tag = "jdk-25.0.5.0"
+private val openJ9Archive = "ibm-semeru-open-jdk_x64_linux_25.0.5.0.tar.gz"
+private val openJ9Url =
+    "https://github.com/ibmruntimes/semeru25-binaries/releases/download/$openJ9Tag/$openJ9Archive"
+private val openJ9Sha256 = "cb52686cd841bb76b55b66dabcbf890a303169158aa4bb10fa61040bf462f9b1"
 
 /**
  * 把 `targetDir` 里唯一的顶层目录**拍平**到 `targetDir` 本身。
@@ -209,6 +232,92 @@ private fun sha256Of(file: File): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
+/** 读 `<home>/release` 里 `KEY="value"` 形式的一行；没有就返回 null。 */
+private fun readReleaseField(home: File, key: String): String? =
+    home.resolve("release").takeIf { it.isFile }?.readLines()
+        ?.firstOrNull { it.startsWith("$key=\"") }
+        ?.substringAfter('"')
+        ?.substringBefore('"')
+
+/**
+ * 判定一个 JDK 目录是不是 Semeru OpenJ9。
+ *
+ * ⚠️ 实测 25.0.5 的 `release` 里**没有** `JAVA_VM_NAME`，只有
+ * `IMPLEMENTOR="IBM Corporation"` 与 MODULES 里的 `openj9.jvm`，所以两个条件取其一。
+ */
+private fun isOpenJ9Home(home: File): Boolean {
+    if (!home.resolve("release").isFile) return false
+    val implementor = readReleaseField(home, "IMPLEMENTOR").orEmpty()
+    val modules = readReleaseField(home, "MODULES").orEmpty()
+    return implementor.contains("IBM", ignoreCase = true) ||
+        modules.split(' ').any { it.startsWith("openj9.") }
+}
+
+/**
+ * 解析 Linux OpenJ9 运行时目录。**只认显式指定 / 环境变量 / 仓库内目录**：
+ * `JAVA_HOME` 是编译用的 Zulu 25（HotSpot），拿它充数会静默打错运行时。
+ */
+private fun resolveOpenJ9Home(): File? {
+    if (hostJbrPlatform != "linux") return null
+    val inRepo = rootProject.layout.projectDirectory.dir(".openj9/linux-x64").asFile
+    val prop = (findProperty("cp.openj9Home") as String?)?.takeIf { it.isNotBlank() }
+    // gradle.properties 的默认值等价于 inRepo，不算「用户显式指定」；只有指向别处
+    // （如 CI 的下载目录）才在找不到时报错，否则 cp.openj9Download 会被挡住。
+    // ⚠️ 不能用 File(it).canonicalPath 判等：Gradle daemon 的 CWD 不是项目根，
+    // 相对路径会被解析到 ~/.gradle/daemon/... 去。
+    val explicitProp = prop?.takeIf { it != ".openj9/linux-x64" }
+    val propFile = prop?.let { p ->
+        val f = File(p)
+        if (f.isAbsolute) f else rootProject.layout.projectDirectory.file(p).asFile
+    }
+    val env = System.getenv("CP_OPENJ9_HOME")?.takeIf { it.isNotBlank() }
+    val candidates = listOfNotNull(propFile, env?.let(::File)) + listOf(inRepo)
+    val chosen = candidates.firstOrNull(::isOpenJ9Home)
+    // 显式传了却不是 OpenJ9 —— 直接失败，绝不与「没解析到」混为一谈。
+    if ((explicitProp != null || env != null) && chosen == null) {
+        throw GradleException(
+            "cp.openj9Home / CP_OPENJ9_HOME 指向的目录不是 OpenJ9 运行时：" +
+                candidates.joinToString { it.absolutePath } +
+                "。请指向 Semeru OpenJ9 JDK 根目录（含 release 且 IMPLEMENTOR=IBM）。"
+        )
+    }
+    return chosen
+}
+
+/** 把 Semeru OpenJ9 JDK 铺到 `.openj9/linux-x64/`。幂等；下载 → 校验 → 解包 → 再校验。 */
+private fun ensureOpenJ9Downloaded(): File {
+    require(hostJbrPlatform == "linux") { "OpenJ9 运行时只用于 Linux 发版。" }
+    val targetDir = rootProject.layout.projectDirectory.dir(".openj9/linux-x64").asFile
+    if (isOpenJ9Home(targetDir)) return targetDir
+    val archive = File(targetDir.parentFile, "openj9-linux-x64.part.tar.gz")
+    archive.parentFile.mkdirs()
+    logger.lifecycle("CPPlayer: 下载 Semeru OpenJ9 $openJ9Tag → $openJ9Url")
+    uri(openJ9Url).toURL().openStream().use { input ->
+        archive.outputStream().use { output -> input.copyTo(output) }
+    }
+    val actual = sha256Of(archive)
+    check(actual == openJ9Sha256) {
+        archive.delete()
+        "OpenJ9 包 sha256 不匹配 —— 已删除下载文件，不要使用它。\n" +
+            "  期望：$openJ9Sha256\n  实得：$actual\n  来源：$openJ9Url\n" +
+            "若确认是新包，请重新取官方 .sha256.txt 并更新本文件的 openJ9Sha256。"
+    }
+    targetDir.deleteRecursively()
+    targetDir.mkdirs()
+    untarGz(archive, targetDir) // 已会剥掉顶层 `jdk-25.0.5+9/`
+    archive.delete()
+    check(isOpenJ9Home(targetDir)) {
+        "OpenJ9 解压后校验失败（release / IMPLEMENTOR 不对）：${targetDir.absolutePath}"
+    }
+    // untarGz 跳过符号链接；这里把 jlink/jpackage 必备件显式验一遍。
+    listOf("bin/java", "bin/jlink", "bin/jpackage", "lib/modules").forEach { rel ->
+        check(targetDir.resolve(rel).exists()) {
+            "OpenJ9 运行时缺 $rel（tar 解包可能漏掉符号链接）：${targetDir.absolutePath}"
+        }
+    }
+    return targetDir
+}
+
 /**
  * 把 JBR SDK 铺到 `.jbr/<platform>-x64/`。**幂等**：已有合法运行时就直接返回（CI 每次全量冷跑，
  * 不幂等会白下 ~240MB）。
@@ -282,6 +391,17 @@ if (resolvedJbrHome == null && (findProperty("cp.jbrDownload") as String?) == "t
     resolvedJbrHome = ensureJbrDownloaded()
 }
 
+// Linux 优先 OpenJ9；Windows 上 resolveOpenJ9Home() 恒为 null，行为与原来完全一致。
+private var resolvedOpenJ9Home: File? = resolveOpenJ9Home()
+if (resolvedOpenJ9Home == null && (findProperty("cp.openj9Download") as String?) == "true") {
+    resolvedOpenJ9Home = ensureOpenJ9Downloaded()
+}
+private val activeRuntimeHome: File? = resolvedOpenJ9Home ?: resolvedJbrHome
+private val usingOpenJ9: Boolean = resolvedOpenJ9Home?.let(::isOpenJ9Home) == true
+// 本地 run 家族默认仍走 HotSpot；显式 opt-in 才切到 OpenJ9（run 家族满是 HotSpot 参数）。
+private val usingOpenJ9Run: Boolean = usingOpenJ9 &&
+    ((findProperty("cp.openj9Run") ?: rootProject.findProperty("cp.openj9Run")) as String?) == "true"
+
 // 2026-10-05：这条**曾经是硬断言**，现在降级为警告 —— 它防的是 **MSI** 那条链路：
 // MSI 数据库的 codepage 被 jpackage 内置的 MsiInstallerStrings_en.wxl 钉死在 1252，
 // 中文在 light.exe 阶段直接 LGHT0311，而 jpackage 只会甩一句 `exited with 311 code`
@@ -334,6 +454,15 @@ kotlin {
             mainClass = "cp.player.app.MainKt"
         }
     }
+    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+    wasmJs {
+        browser {
+            commonWebpackConfig {
+                outputFileName = "cpplayer.js"
+            }
+        }
+        binaries.executable()
+    }
 
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(21)
@@ -343,6 +472,13 @@ tasks.withType<JavaCompile>().configureEach {
     sourceSets {
         val jvmMain by creating {
             dependsOn(commonMain.get())
+            dependencies {
+                implementation(libs.coil.network.okhttp)
+                implementation(libs.accompanist.lyrics.ui)
+                implementation(libs.a2ui.material3.kmp)
+                implementation(libs.a2ui.compose.runtime.kmp)
+                implementation(libs.a2ui.model.kmp)
+            }
         }
         val commonMain by getting {
             dependencies {
@@ -366,20 +502,15 @@ tasks.withType<JavaCompile>().configureEach {
                 implementation(libs.navigation3.viewmodel)
                 implementation(libs.qrose)
                 implementation(libs.coil.compose)
-                implementation(libs.coil.network.okhttp)
                 implementation(libs.ktor.client.core)
                 implementation(libs.ktor.client.content.negotiation)
                 implementation(libs.ktor.serialization.json)
-                implementation(libs.accompanist.lyrics.ui)
                 implementation(libs.accompanist.lyrics.core)
                 // 跨平台 Material You：seed 色 → M3 ColorScheme（含逐角色过渡动画）
                 implementation(libs.materialkolor)
                 // 封面 / 壁纸取色：Material You 官方的量化 + 打分算法（与系统 Monet 同源）
                 implementation(libs.material.color.utilities)
                 // A2UI：协议解析、数据绑定与 Material 3 基础目录都由社区 KMP 移植提供。
-                implementation(libs.a2ui.material3.kmp)
-                implementation(libs.a2ui.compose.runtime.kmp)
-                implementation(libs.a2ui.model.kmp)
             }
         }
         val androidMain by getting {
@@ -432,6 +563,13 @@ tasks.withType<JavaCompile>().configureEach {
                 implementation(compose.desktop.uiTestJUnit4)
             }
         }
+        val wasmJsMain by getting {
+            dependsOn(commonMain)
+            dependencies {
+                implementation(libs.ktor.client.js)
+                implementation(libs.coil.network.ktor3)
+            }
+        }
     }
 }
 
@@ -441,12 +579,6 @@ tasks.withType<JavaCompile>().configureEach {
 compose.resources {
     packageOfResClass = "cp.player.app.resources"
 }
-
-// compose.dependencyCompatibility 在 Compose 1.13 中非标准 DSL，已注释避免编译配置中断
-// compose.dependencyCompatibility {
-//     exclude("io.coil-kt.coil3")
-// }
-
 
 // ---------------------------------------------------------------------------
 // 桌面端现代 GC、JDK 25 与运行时极致调优策略
@@ -469,7 +601,7 @@ compose.resources {
 //    - Linux 生产发布：保持高兼容性与高稳定性标准 JVM（DEB / Tar.gz 交付）。
 // ---------------------------------------------------------------------------
 val isJdk25OrNewer: Boolean = runCatching {
-    val targetReleaseFile = resolvedJbrHome?.resolve("release")
+    val targetReleaseFile = activeRuntimeHome?.resolve("release")
     if (targetReleaseFile?.isFile == true) {
         val text = targetReleaseFile.readText()
         if (text.contains("JAVA_VERSION=\"25") || text.contains("JAVA_RUNTIME_VERSION=\"25")) {
@@ -570,8 +702,11 @@ val gcSelectionFlags: Set<String> = setOf(
     "-XX:+UseSerialGC",
 )
 
-val enableCompactHeaders: Boolean = ((rootProject.findProperty("cp.compactHeaders") ?: findProperty("cp.compactHeaders")) as String?) == "true" ||
-    isJdk25OrNewer
+// OpenJ9 不认识 HotSpot 的 Compact Object Headers；显式关掉，别让它进发行版启动器。
+val enableCompactHeaders: Boolean = !usingOpenJ9 && (
+    ((rootProject.findProperty("cp.compactHeaders") ?: findProperty("cp.compactHeaders")) as String?) == "true" ||
+        isJdk25OrNewer
+    )
 
 val compactHeadersArgs: List<String> = if (enableCompactHeaders) {
     if (isJdk25OrNewer) {
@@ -583,7 +718,21 @@ val compactHeadersArgs: List<String> = if (enableCompactHeaders) {
     emptyList()
 }
 
-val previewJvmArgs: List<String> = if (isJdk25OrNewer) listOf("--enable-preview") else emptyList()
+// OpenJ9 没有 HotSpot 那套 -XX GC 参数。gencon 是默认策略；concurrentScavenge 在
+// x86-64 有软件实现（OpenJ9 0.63 实测接受）；softmx 是 G1 SoftMaxHeapSize 的对等物，
+// 必须严格小于 -Xmx256m。nursery 上下限吸收图片/布局的短时峰值。
+val openJ9GcJvmArgs: List<String> = listOf(
+    "-Xgcpolicy:gencon",
+    "-Xgc:concurrentScavenge",
+    "-Xtune:virtualized",
+    "-Xsoftmx:192m",
+    // OpenJ9 0.63 实测只认单一 -Xmn；-Xmns/-Xmnx 会报 "Command-line option unrecognised"。
+    // 必须小于 -Xms64m，否则启动期直接 "JVMJ9GC019E -Xmn too large for -Xms"。
+    "-Xmn32m",
+)
+
+// StableValue (JEP 502) 由 DesktopStableValue 反射探测 + CAS 回退，不依赖 preview 类文件。
+val previewJvmArgs: List<String> = if (isJdk25OrNewer && !usingOpenJ9) listOf("--enable-preview") else emptyList()
 
 val desktopCommonJvmArgs = (listOf(
     "--enable-native-access=ALL-UNNAMED",
@@ -594,7 +743,7 @@ val desktopCommonJvmArgs = (listOf(
     "-Dcp.player.versionCode=$appVersionCode",
     "-Dcp.player.releaseChannel=$appReleaseChannel",
     "-Dcp.player.gitSha=$gitSha",
-) + previewJvmArgs + gcJvmArgs + compactHeadersArgs).distinct()
+) + previewJvmArgs + (if (usingOpenJ9) openJ9GcJvmArgs else gcJvmArgs) + compactHeadersArgs).distinct()
 
 /**
  * 本地 run 家族的堆参数（打包产物仍用 `desktopCommonJvmArgs` 的 64/256）。
@@ -651,22 +800,26 @@ tasks.matching {
 nucleus {
     application {
         mainClass = "cp.player.app.MainKt"
-        logger.lifecycle("CPPlayer: 桌面端 JVM 调优模式: GC=$chosenGc, CompactHeaders=$enableCompactHeaders, JDK25+=$isJdk25OrNewer")
-        // 换 JBR：让 jpackage 用 JetBrains Runtime 做运行时镜像。
-        //
+        // 打进产物的运行时：Linux 优先 OpenJ9，其余平台沿用 JBR。
         // ⚠️ **没解析到就不设**，不能设成 null / 不存在的路径 ——
-        // 「设了但其实是默认 JDK」是最坏的结局：产物里没有 JbrMoveHandler，
-        // 但日志里看起来「已经换过了」，下一次排查会从错误的前提出发。
+        // 「设了但其实是默认 JDK」是最坏的结局：产物与开发态用了不同运行时
+        // 却都显示「已经换过了」，下一次排查会从错误的前提出发。
         // 这里顺手打一行日志，让 CI 与本地都能从输出直接看出到底换没换。
-        if (resolvedJbrHome != null) {
-            javaHome = resolvedJbrHome!!.absolutePath
-            logger.lifecycle("CPPlayer: JBR runtime = ${resolvedJbrHome!!.absolutePath}")
+        if (activeRuntimeHome != null) {
+            javaHome = activeRuntimeHome!!.absolutePath
+            val vendor = if (usingOpenJ9) "OpenJ9" else "JBR"
+            logger.lifecycle("CPPlayer: $vendor runtime = ${activeRuntimeHome!!.absolutePath}")
         } else {
             logger.lifecycle(
-                "CPPlayer: JBR 未启用 —— 将使用当前 JDK 打运行时。" +
-                    "如需启用：-Pcp.jbrDownload=true 或 -Pcp.jbrHome=<dir>。",
+                "CPPlayer: 专用运行时未启用 —— 将使用当前 JDK 打运行时。" +
+                    "如需启用：Linux 用 -Pcp.openj9Home=<dir> / -Pcp.openj9Download=true，" +
+                    "Windows 用 -Pcp.jbrHome=<dir> / -Pcp.jbrDownload=true。",
             )
         }
+        logger.lifecycle(
+            "CPPlayer: 桌面端 JVM 调优模式: GC=$chosenGc, effectiveCompactHeaders=$enableCompactHeaders, " +
+                "OpenJ9=$usingOpenJ9, JDK25+=$isJdk25OrNewer",
+        )
 
         // FFM 直接调 Win32（DWM 圆角，见 WindowsWindowCorners）在 JDK 24+ 需要显式放行原生访问。
         // 不放行目前只是打警告，但后续 JDK 会直接拒绝，所以现在就加上。
@@ -1040,6 +1193,7 @@ val packageLinuxTarGz = tasks.register<Tar>("packageLinuxTarGz") {
     group = "compose desktop"
     description =
         "把 createDistributable 的 Linux 应用镜像打成 tar.gz（通用 Linux 分发，解压即用）。仅限 Linux 宿主。"
+    notCompatibleWithConfigurationCache("打包任务在 doFirst 中检查并注入外部动态库，独立跳过 CC")
     val onLinux = System.getProperty("os.name").lowercase().contains("linux")
     if (onLinux) {
         dependsOn(tasks.named("createDistributable"))
@@ -1163,28 +1317,33 @@ val packageLinuxTarGz = tasks.register<Tar>("packageLinuxTarGz") {
 // 让 Velopack 写进自己的快捷方式，值必须与代码里的 `WindowsSmtcIdentity.APP_ID` 一致；
 // 改代码里的 APP_ID 时这里要同步（两处不一致 = SMTC 身份失效）。
 // ⚠️ 别改成 StartMenu 子目录「错开」——那只是让两个同名入口互相看不见，AUMID 仍然对不上。
-fun stageWindowsNativeAssets(appDir: File) {
-    val fonts = mapOf(
-        "google_sans_flex.ttf" to "src/commonMain/composeResources/font/google_sans_flex.ttf",
-        "misans_vf.ttf" to "src/desktopMain/resources/fonts/misans_vf.ttf",
-        "noto_sans_jp.ttf" to "src/desktopMain/resources/fonts/noto_sans_jp.ttf",
-    )
-    val fontDir = appDir.resolve("fonts").also { it.mkdirs() }
-    fonts.forEach { (name, path) ->
-        val source = project.file(path)
-        check(source.isFile && source.length() > 0) { "缺少 Windows 原生版字体：${source.absolutePath}" }
-        source.copyTo(fontDir.resolve(name), overwrite = true)
-        val duplicate = appDir.resolve("resources/fonts/$name")
-        check(!duplicate.exists() || duplicate.delete()) { "无法移除重复字体：$duplicate" }
-    }
-    val flick = "rust_lib_flick_player.dll"
-    val source = listOf(project.file("native/$flick"), rootProject.file("native/$flick"))
-        .firstOrNull { it.isFile }
-    if (source != null) {
-        source.copyTo(appDir.resolve(flick), overwrite = true)
-        listOf("native", "app", "runtime/bin").forEach { dir ->
-            val duplicate = appDir.resolve("$dir/$flick")
-            check(!duplicate.exists() || duplicate.delete()) { "无法移除重复音频库：$duplicate" }
+// ⚠️ 必须是独立类型，不能写成脚本函数：脚本函数是 script 类的成员，任务动作一调用它
+// 就等于捕获整个脚本实例，configuration cache 直接拒绝（Gradle 9 起是构建失败，不是警告）。
+// 同理这里也不碰 `project` —— 路径全部由调用方在配置期算成 File 后传进来。
+object WindowsNativeAssetStager {
+    fun stage(appDir: File, projectDir: File, rootProjectDir: File) {
+        val fonts = mapOf(
+            "google_sans_flex.ttf" to "src/commonMain/composeResources/font/google_sans_flex.ttf",
+            "misans_vf.ttf" to "src/desktopMain/resources/fonts/misans_vf.ttf",
+            "noto_sans_jp.ttf" to "src/desktopMain/resources/fonts/noto_sans_jp.ttf",
+        )
+        val fontDir = appDir.resolve("fonts").also { it.mkdirs() }
+        fonts.forEach { (name, path) ->
+            val source = File(projectDir, path)
+            check(source.isFile && source.length() > 0) { "缺少 Windows 原生版字体：${source.absolutePath}" }
+            source.copyTo(fontDir.resolve(name), overwrite = true)
+            val duplicate = appDir.resolve("resources/fonts/$name")
+            check(!duplicate.exists() || duplicate.delete()) { "无法移除重复字体：$duplicate" }
+        }
+        val flick = "rust_lib_flick_player.dll"
+        val source = listOf(File(projectDir, "native/$flick"), File(rootProjectDir, "native/$flick"))
+            .firstOrNull { it.isFile }
+        if (source != null) {
+            source.copyTo(appDir.resolve(flick), overwrite = true)
+            listOf("native", "app", "runtime/bin").forEach { dir ->
+                val duplicate = appDir.resolve("$dir/$flick")
+                check(!duplicate.exists() || duplicate.delete()) { "无法移除重复音频库：$duplicate" }
+            }
         }
     }
 }
@@ -1207,6 +1366,19 @@ val packageWindowsVelopack = tasks.register<Exec>("packageWindowsVelopack") {
     val appImageDir = layout.buildDirectory.dir("compose/binaries/main/app/$cpPackageName")
     val outputDir = layout.buildDirectory.dir("compose/binaries/main/velopack")
     val icoFile = project.file("desktop-icons/icon.ico")
+
+    // ⚠️ 动作（doFirst / doLast）只能引用**这里在配置期算好的局部值**：Kotlin DSL 的
+    // 顶层 val / fun 都是 script 类成员，动作里一引用就捕获整个脚本实例 ⇒
+    // "cannot serialize Gradle script object references"；`layout` / `project` 更是
+    // 执行期访问 Project，两条都不被 configuration cache 接受（Gradle 9 = 构建失败）。
+    val projectDirFile = project.layout.projectDirectory.asFile
+    val rootProjectDirFile = rootProject.layout.projectDirectory.asFile
+    val buildDirFile = layout.buildDirectory.get().asFile
+    val packageName = cpPackageName
+    val appImageDirFile = buildDirFile.resolve("compose/binaries/main/app/$packageName")
+    val graalvmAppDirFile = buildDirFile.resolve("compose/binaries/main/graalvm-app/$packageName")
+    val velopackOutDirFile = buildDirFile.resolve("compose/binaries/main/velopack")
+    val iconFile = icoFile
 
     // commandLine 必须在配置期定下来；平台不对 / vpk 缺失由下面的 doFirst 报清晰错误。
     //
@@ -1255,41 +1427,41 @@ val packageWindowsVelopack = tasks.register<Exec>("packageWindowsVelopack") {
             }
         }
         check(icoFile.isFile) { "缺图标文件：${icoFile.absolutePath}（先跑 scripts/gen_app_icon.py）" }
-        val appDir = appImageDir.get().asFile
+        val appDir = appImageDirFile
 
         // 生产发版（Windows）：优先采用 GraalVM Native Image 编译产出的独立原生应用镜像
-        val graalvmAppDir = layout.buildDirectory.dir("compose/binaries/main/graalvm-app/$cpPackageName").get().asFile
-        var hasNativeApp = graalvmAppDir.resolve("$cpPackageName.exe").isFile
+        val graalvmAppDir = graalvmAppDirFile
+        var hasNativeApp = graalvmAppDir.resolve("$packageName.exe").isFile
         if (hasNativeApp) {
             appDir.mkdirs()
             graalvmAppDir.copyRecursively(appDir, overwrite = true)
             logger.lifecycle("已装配 GraalVM Native Image 原生应用镜像: ${graalvmAppDir.absolutePath} -> ${appDir.absolutePath}")
         } else {
             val nativeCandidates = listOf(
-                layout.buildDirectory.file("compose/binaries/main/graalvm-app/$cpPackageName/$cpPackageName.exe").get().asFile,
-                layout.buildDirectory.file("compose/tmp/main/graalvm/nativeCompile/$cpPackageName.exe").get().asFile,
-                layout.buildDirectory.file("compose/tmp/main/graalvm/output/$cpPackageName.exe").get().asFile,
-                layout.buildDirectory.file("nucleus/binaries/main/$cpPackageName.exe").get().asFile,
-                layout.buildDirectory.file("native/nativeCompile/$cpPackageName.exe").get().asFile,
+                File(buildDirFile, "compose/binaries/main/graalvm-app/$packageName/$packageName.exe"),
+                File(buildDirFile, "compose/tmp/main/graalvm/nativeCompile/$packageName.exe"),
+                File(buildDirFile, "compose/tmp/main/graalvm/output/$packageName.exe"),
+                File(buildDirFile, "nucleus/binaries/main/$packageName.exe"),
+                File(buildDirFile, "native/nativeCompile/$packageName.exe"),
             )
             val foundNativeExe = nativeCandidates.firstOrNull { it.isFile }
             if (foundNativeExe != null) {
                 hasNativeApp = true
                 appDir.mkdirs()
-                val destExe = appDir.resolve("$cpPackageName.exe")
+                val destExe = appDir.resolve("$packageName.exe")
                 foundNativeExe.copyTo(destExe, overwrite = true)
                 logger.lifecycle("已装配 GraalVM Native Image 原生可执行文件: ${foundNativeExe.absolutePath} -> ${destExe.absolutePath}")
             }
         }
 
-        check(appDir.resolve("$cpPackageName.exe").isFile) {
-            "未找到主程序 $cpPackageName.exe（路径：${appDir.absolutePath}）。"
+        check(appDir.resolve("$packageName.exe").isFile) {
+            "未找到主程序 $packageName.exe（路径：${appDir.absolutePath}）。"
         }
 
         // 打包前将预编译原生动态库（如 rust_lib_flick_player.dll）注入到 app-image 多重关键位置（exe 同级、app 目录、native 目录、JRE bin 目录）
         val nativeFiles = listOf(
-            project.file("native"),
-            rootProject.file("native"),
+            File(projectDirFile, "native"),
+            File(rootProjectDirFile, "native"),
         ).filter { it.isDirectory }
             .flatMap { it.listFiles()?.filter { f -> f.isFile }?.toList() ?: emptyList() }
             .associateBy { it.name }
@@ -1314,15 +1486,15 @@ val packageWindowsVelopack = tasks.register<Exec>("packageWindowsVelopack") {
 
         // 打包前将内置字体注入到安装镜像（fonts/ 与 resources/fonts/）
         val fontFiles = listOf(
-            project.file("src/desktopMain/resources/fonts"),
-            project.file("src/commonMain/composeResources/font"),
+            File(projectDirFile, "src/desktopMain/resources/fonts"),
+            File(projectDirFile, "src/commonMain/composeResources/font"),
         ).filter { it.isDirectory }
             .flatMap { it.listFiles()?.filter { f -> f.isFile && (f.name.endsWith(".ttf") || f.name.endsWith(".otf")) }?.toList() ?: emptyList() }
             .associateBy { it.name }
             .values
 
         if (hasNativeApp) {
-            stageWindowsNativeAssets(appDir)
+            WindowsNativeAssetStager.stage(appDir, projectDirFile, rootProjectDirFile)
         } else if (fontFiles.isNotEmpty()) {
             val fontTargets = listOf(
                 appDir.resolve("fonts"),
@@ -1338,16 +1510,17 @@ val packageWindowsVelopack = tasks.register<Exec>("packageWindowsVelopack") {
             }
         }
 
-        outputDir.get().asFile.deleteRecursively()
+        velopackOutDirFile.deleteRecursively()
     }
 
     doLast {
-        val out = outputDir.get().asFile
+        val out = velopackOutDirFile
         val setup = out.listFiles()?.firstOrNull { it.name.endsWith("-Setup.exe", ignoreCase = true) }
             ?: error("vpk 没产出 Setup.exe：${out.absolutePath}")
         check(out.resolve("RELEASES").isFile) {
             "vpk 没产出 RELEASES 更新清单：${out.absolutePath}\n" +
-                "没有它，应用内的 Velopack 更新源就不可用。"
+                "它只作为 vpk 打包成功的标志保留在本地构建产物里；本项目未集成 Velopack " +
+                "更新 SDK，RELEASES / *.json / *.nupkg 均不上传 release。"
         }
         logger.lifecycle("Velopack 产物：${setup.name}（${setup.length() / 1024 / 1024} MiB）in ${out.absolutePath}")
     }
@@ -1356,10 +1529,14 @@ val packageWindowsVelopack = tasks.register<Exec>("packageWindowsVelopack") {
 // 确保 packageGraalvmNative 产物包含预编译原生动态库（如 rust_lib_flick_player.dll），
 // 使得直接运行 graalvm-app 或打包 PGO 插桩 ZIP 时 FlickEngine 原生音频库就绪。
 tasks.matching { it.name == "packageGraalvmNative" }.configureEach {
+    // 同上：动作里只引用配置期算好的局部值，不碰 project / layout / script 成员。
+    val stagingAppDir = layout.buildDirectory.dir("compose/binaries/main/graalvm-app/$cpPackageName")
+    val stagingProjectDir = project.layout.projectDirectory.asFile
+    val stagingRootProjectDir = rootProject.layout.projectDirectory.asFile
     doLast {
-        val graalvmAppDir = layout.buildDirectory.dir("compose/binaries/main/graalvm-app/$cpPackageName").get().asFile
+        val graalvmAppDir = stagingAppDir.get().asFile
         if (graalvmAppDir.isDirectory) {
-            stageWindowsNativeAssets(graalvmAppDir)
+            WindowsNativeAssetStager.stage(graalvmAppDir, stagingProjectDir, stagingRootProjectDir)
         }
     }
 }
@@ -1393,6 +1570,26 @@ val runMobile = tasks.register<JavaExec>("runMobile") {
     jvmArgs("-Dcp.player.mobilePreview=true")
 }
 
+// 写出桌面端运行时 classpath，供 scripts/launch-desktop-last-build.ps1 绕过 Gradle daemon 直接用 Windows JVM 秒开。
+// 动作零捕获脚本实例，满足 configuration cache。
+val writeDesktopRuntimeClasspath = tasks.register("writeDesktopRuntimeClasspath") {
+    group = "compose desktop"
+    description = "写出桌面端运行时 classpath 到 build/desktop-runtime-classpath.txt"
+    val runtimeFiles = configurations.named("desktopRuntimeClasspath")
+    val outputFile = layout.buildDirectory.file("desktop-runtime-classpath.txt")
+    inputs.files(runtimeFiles)
+    outputs.file(outputFile)
+    doLast {
+        val out = outputs.files.singleFile
+        out.parentFile.mkdirs()
+        out.writeText(inputs.files.files.joinToString("\n") { it.absolutePath }, Charsets.UTF_8)
+    }
+}
+
+tasks.matching { it.name == "compileKotlinDesktop" }.configureEach {
+    finalizedBy(writeDesktopRuntimeClasspath)
+}
+
 // ---------------------------------------------------------------------------
 // 本地开发运行 = debug 构建。
 //
@@ -1424,11 +1621,13 @@ afterEvaluate {
     //
     // KotlinJvmRun 继承 JavaExec：javaLauncher 非 null 时**优先于** executable，
     // 所以必须先把它清空再设 executable，否则赋值被无声忽略。
-    val runOnJbrJava = resolvedJbrHome
+    // 默认仍走 JBR / 原运行时；只有显式 -Pcp.openj9Run=true 才让 run 家族也用 OpenJ9。
+    val runtimeHomeForRun = if (usingOpenJ9Run) resolvedOpenJ9Home else resolvedJbrHome
+    val runOnJbrJava = runtimeHomeForRun
         ?.let { File(it, if (hostJbrPlatform == "windows") "bin/java.exe" else "bin/java") }
         ?.takeIf { it.isFile }
-    if (resolvedJbrHome != null && runOnJbrJava == null) {
-        logger.warn("CPPlayer: JBR 目录里找不到 bin/java，desktopRun 家族将退回守护进程 JDK（字体/渲染可能与发行版不一致）")
+    if (runtimeHomeForRun != null && runOnJbrJava == null) {
+        logger.warn("CPPlayer: 运行时目录里找不到 bin/java，desktopRun 家族将退回守护进程 JDK（字体/渲染可能与发行版不一致）")
     }
     val runFamilyTaskNames = listOf(
         "run",
@@ -1446,13 +1645,19 @@ afterEvaluate {
         // 少几个 GC 线程、启动更直接，也不会让 Shenandoah 的低延迟调参掩盖问题。
         // ⚠️ 必须先把 `desktopCommonJvmArgs` 里那套 GC 参数摘掉再追加，否则 JVM 同时看到
         // 两个 collector 会直接报 "Multiple garbage collectors selected" 起不来。
-        val merged = (listOf("-XX:+UnlockExperimentalVMOptions") + existing + desktopCommonJvmArgs)
+        val merged = ((if (usingOpenJ9Run) emptyList() else listOf("-XX:+UnlockExperimentalVMOptions")) +
+            existing + desktopCommonJvmArgs)
             .filterNot { it.startsWith("-Dcp.player.releaseChannel=") }
             .filterNot { it in gcSelectionFlags }
+            // desktopCommonJvmArgs 是按「打包运行时」生成的：打包用 OpenJ9 时它带
+            // OpenJ9 的 GC 参数。run 家族默认仍是 HotSpot，两者混用会直接启动失败。
+            // 这里先无条件摘掉，下面再按 run 家族实际用的运行时追加对应 GC 参数。
+            .filterNot { it in openJ9GcJvmArgs }
             // 堆参数由 run 家族自己拥有：避免共享的 256m 与本地的 150m 同时出现。
             .filterNot { it.startsWith("-Xms") || it.startsWith("-Xmx") || it.startsWith("-Xmn") }
-            .plus(gcJvmArgsFor("serial"))
-            .plus(desktopRunHeapArgs)
+            .filterNot { usingOpenJ9Run && it.startsWith("-Xlog:gc") }
+            .plus(if (usingOpenJ9Run) openJ9GcJvmArgs else gcJvmArgsFor("serial"))
+            .plus(if (usingOpenJ9Run) desktopRunHeapArgs.filterNot { it.startsWith("-Xmn") } else desktopRunHeapArgs)
             .plus(
                 listOf(
                     "-Dcp.player.releaseChannel=debug",
@@ -1465,6 +1670,7 @@ afterEvaluate {
                     "-Dskiko.fps.enabled=true",
                 ),
             )
+            .filterNot { usingOpenJ9Run && it.startsWith("-Xlog:gc") }
             .distinct()
         task.setJvmArgs(merged)
     }
@@ -1495,7 +1701,7 @@ afterEvaluate {
                             override fun getLanguageVersion() = JavaLanguageVersion.of(if (isJdk25OrNewer) 25 else 21)
                             override fun getJavaRuntimeVersion() = if (isJdk25OrNewer) "25" else "21"
                             override fun getJvmVersion() = if (isJdk25OrNewer) "25" else "21"
-                            override fun getVendor() = "JetBrains s.r.o."
+                            override fun getVendor() = if (usingOpenJ9Run) "IBM" else "JetBrains s.r.o."
                             override fun getInstallationPath() =
                                 layout.projectDirectory.dir(runOnJbrJava.parentFile.parentFile.path)
                             override fun isCurrentJvm() = false

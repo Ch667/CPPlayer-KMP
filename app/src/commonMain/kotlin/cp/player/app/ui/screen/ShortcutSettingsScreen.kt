@@ -34,6 +34,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -49,12 +50,16 @@ import cp.player.app.shortcut.ShortcutBinding
 import cp.player.app.shortcut.ShortcutCategory
 import cp.player.app.shortcut.ShortcutKey
 import cp.player.app.shortcut.findShortcutConflicts
+import cp.player.app.shortcut.isMacOsShortcutPlatform
 import cp.player.app.ui.component.CpRouteScaffold
 import cp.player.app.ui.component.SettingsClickItem
 import cp.player.app.ui.component.SettingsConfirmItem
 import cp.player.app.ui.component.SettingsLazyPage
 import cp.player.app.ui.component.SettingsNote
+import cp.player.app.platform.isAndroidPlatform
 import cp.player.app.ui.component.SettingsSection
+import cp.player.app.ui.component.SettingsSwitchItem
+import cp.player.app.ui.util.LocalHardwareKeyboardConnected
 import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.app.ui.component.CpText
 
@@ -66,6 +71,8 @@ class ShortcutSettingsScreen : RoutePage {
     override fun Content() {
         val navigator = LocalAppNavigator.current
         val bindings by AppModel.shortcutBindingsFlow.collectAsState()
+        val shortcutsEnabled by AppModel.keyboardShortcutsEnabledFlow.collectAsState()
+        val hardwareKeyboardConnected = LocalHardwareKeyboardConnected.current
         var recording by remember { mutableStateOf<ShortcutAction?>(null) }
 
         val action = recording
@@ -99,6 +106,9 @@ class ShortcutSettingsScreen : RoutePage {
                 bindings = bindings,
                 onEdit = { recording = it },
                 onResetAll = AppModel::resetAllShortcuts,
+                shortcutsEnabled = shortcutsEnabled,
+                onToggleEnabled = AppModel::setKeyboardShortcutsEnabled,
+                hardwareKeyboardConnected = hardwareKeyboardConnected,
             )
         }
     }
@@ -117,6 +127,9 @@ internal fun ShortcutSettingsBody(
     bindings: Map<String, ShortcutBinding?>,
     onEdit: (ShortcutAction) -> Unit,
     onResetAll: () -> Unit,
+    shortcutsEnabled: Boolean = true,
+    onToggleEnabled: ((Boolean) -> Unit)? = null,
+    hardwareKeyboardConnected: Boolean = true,
 ) {
     // 冲突只提示不拦截：派发时取声明顺序靠前的那个，程序不会出错，
     // 但用户会遇到「按下去反应的不是我想的那个」，所以必须可见。
@@ -124,6 +137,28 @@ internal fun ShortcutSettingsBody(
     val s = cpStrings()
 
     SettingsLazyPage(pageModifier) {
+        if (onToggleEnabled != null) {
+            item(key = "shortcut_master_toggle") {
+                SettingsSection(title = s.shortcuts.shortcutsEnabled) {
+                    SettingsSwitchItem(
+                        title = s.shortcuts.shortcutsEnabled,
+                        subtitle = s.shortcuts.shortcutsEnabledNote,
+                        checked = shortcutsEnabled,
+                        onCheckedChange = onToggleEnabled,
+                        index = 0,
+                        total = 1,
+                    )
+                }
+            }
+        }
+        if (isAndroidPlatform()) {
+            item(key = "shortcut_hardware_status") {
+                SettingsNote(
+                    if (hardwareKeyboardConnected) s.shortcuts.hardwareKeyboardStatusConnected
+                    else s.shortcuts.hardwareKeyboardStatusDisconnected,
+                )
+            }
+        }
         ShortcutCategory.entries.forEach { category ->
             val actions = ShortcutAction.entries.filter { it.category == category }
             if (actions.isEmpty()) return@forEach
@@ -250,15 +285,22 @@ private fun ShortcutRecorderDialog(
     /** 捕获一次按键。返回 true 表示已处理（始终消费，避免按键漏到别处）。 */
     fun capture(event: KeyEvent) {
         if (event.type != KeyEventType.KeyDown) return
+        val isMacOs = isMacOsShortcutPlatform()
         // Esc（不带修饰）= 取消录制。
-        if (event.key == Key.Escape && !event.isCtrlPressed && !event.isShiftPressed && !event.isAltPressed) {
+        if (event.key == Key.Escape &&
+            !event.isCtrlPressed &&
+            !event.isShiftPressed &&
+            !event.isAltPressed &&
+            !event.isMetaPressed
+        ) {
             onDismiss()
             return
         }
         // 只按下修饰键：还不能构成绑定，继续等主键。
         if (event.key == Key.CtrlLeft || event.key == Key.CtrlRight ||
             event.key == Key.ShiftLeft || event.key == Key.ShiftRight ||
-            event.key == Key.AltLeft || event.key == Key.AltRight
+            event.key == Key.AltLeft || event.key == Key.AltRight ||
+            event.key == Key.MetaLeft || event.key == Key.MetaRight
         ) {
             return
         }
@@ -269,6 +311,7 @@ private fun ShortcutRecorderDialog(
             ctrl = event.isCtrlPressed,
             shift = event.isShiftPressed,
             alt = event.isAltPressed,
+            meta = (isMacOs || isAndroidPlatform()) && event.isMetaPressed,
         )
         waiting = false
     }

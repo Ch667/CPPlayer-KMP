@@ -63,7 +63,7 @@ object CpStringsZh : CpStrings {
         )
         override val itemPlayback = CpTextPair(
             title = "播放与音质",
-            subtitle = "默认音质与睡眠定时",
+            subtitle = "默认音质、音频输出与淡入淡出",
         )
         override val itemStorage = CpTextPair(
             title = "下载与存储",
@@ -105,6 +105,31 @@ object CpStringsZh : CpStrings {
             title = "重看新手引导",
             subtitle = "重新走一遍首次使用引导",
         )
+
+        override val searchPlaceholder = "搜索设置项与功能..."
+        override fun searchNoMatch(query: String) = "未找到与「$query」相匹配的设置项，请尝试其他关键词。"
+        override fun searchSubItemsTitle(count: Int) = "具体设置项 ($count)"
+        override fun searchCategoriesTitle(count: Int) = "设置分类 ($count)"
+
+        override val clearHttpCacheTitle = "清空网络接口数据缓存"
+        override val clearHttpCacheNote = "清除歌单、歌曲详情及搜索结果的临时网络数据缓存"
+        override val desktopBehaviorSection = "桌面行为"
+        override val autoStartTitle = "开机自动启动"
+        override val autoStartNote = "随电脑开机自动启动并在后台托盘静默运行"
+        override val lyricPushSystemSection = "系统歌词"
+        override val lyricPushStatusBarTitle = "状态栏与灵动岛实时通知歌词"
+        override val lyricPushStatusBarNote = "在系统状态栏、灵动岛/超级岛及通知中心胶囊显示歌词"
+        override val lyricPushFloatingTitle = "悬浮桌面歌词"
+        override val lyricPushFloatingNote = "在屏幕最上层显示半透明浮窗歌词，支持锁定与位置调节"
+        override val lyricPushLockScreenTitle = "锁屏歌词显示"
+        override val lyricPushLockScreenNote = "熄屏与锁屏界面下同步展示当前播放歌曲歌词"
+        override val renderTuningSection = "渲染性能"
+        override val renderTuningBackendTitle = "Skia 图形渲染后端"
+        override val renderTuningBackendNote = "DirectX / OpenGL / Vulkan / 纯软件光栅渲染"
+        override val renderTuningVsyncTitle = "垂直同步 (V-Sync)"
+        override val renderTuningVsyncNote = "画面帧率与显示器刷新率同步，防止画面撕裂"
+        override val renderTuningVrrTitle = "VRR / G-SYNC（逐程序）"
+        override val renderTuningVrrNote = "把本程序在 NVIDIA 驱动里设为「固定刷新率」，避免刷新率随界面跳动导致闪烁"
     }
 
     override val common: CommonStrings = object : CommonStrings {
@@ -192,6 +217,14 @@ object CpStringsZh : CpStrings {
         override val colorSourceCoverNote = "取自当前曲目封面主色；未播放或无封面时改用系统壁纸配色"
         override val colorSourceFixedNote = "始终使用内置配色，不随内容与系统变化"
 
+        override val playerCoverScope = "播放器取色范围"
+        override val playerCoverScopeOff = "关闭"
+        override val playerCoverScopeMini = "仅迷你播放器"
+        override val playerCoverScopeFull = "仅大播放器"
+        override val playerCoverScopeBoth = "两者"
+        override val playerCoverScopeNote =
+            "只决定封面颜色出现在哪些播放器界面；全局主题仍由「取色来源」决定。默认「仅大播放器」，保持原有观感。"
+
 
         override val pureBlack = "纯黑模式"
         override val pureBlackNote = "深色下使用纯黑背景，OLED 更省电"
@@ -199,14 +232,20 @@ object CpStringsZh : CpStrings {
         override val autoHideBottomBarNote = "上滑收起底栏，下滑恢复"
         override val predictiveBack = "预测性手势返回"
         override val predictiveBackNote = "从屏幕边缘侧滑返回时实时预览上一级界面"
+        override val predictiveBackUnsupportedNote =
+            "需要 Android 14 及以上系统才支持应用内侧滑实时预览（Android 13 仅系统「开发者选项 → 预测性返回动画」对返回桌面生效）"
         override val coverFlight = "封面飞行动画"
         override val coverFlightNote = "封面飞入播放页的转场动画"
 
         override val fluidBackground = "流体背景"
-        override val fluidBackgroundNote = "播放页流动渐变背景，关闭可省电"
+        override val fluidBackgroundNote = "播放页动态背景，关闭可省电"
         override val fluidBackgroundDarkOverlay = "深色模式流体背景遮罩"
         override val fluidBackgroundDarkOverlayNote = "深色模式下压暗播放页的流体背景（Android 13 为 15%，其余平台和版本为 20%）"
 
+        override val fluidBackgroundStyle = "流体背景样式"
+        override val fluidBackgroundStyleNote = "选择经典流体或随歌曲封面变化的毛玻璃背景"
+        override val fluidBackgroundStyleClassic = "经典流体"
+        override val fluidBackgroundStyleFrosted = "封面毛玻璃"
         override val fluidBackgroundFps = "流体背景帧率"
         override val fluidBackgroundFpsNote = "流体动画最高帧率，越高越流畅"
         override val desktopPlayerControls = "桌面播放界面"
@@ -216,7 +255,11 @@ object CpStringsZh : CpStrings {
         override val showSongAlbum = "显示歌曲专辑名"
         override val showSongAlbumNote = "在歌曲列表显示所属专辑"
 
+        override val songSwipeActions = "歌曲滑动快捷操作"
+        override val songSwipeActionsNote = "右滑添加到下一首播放，左滑添加到播放队列"
+
         override val fontRoundness = "字体圆滑度"
+        override val fontRoundnessNote = "选择字体的圆滑或方正形态"
         override val fontRoundnessRounded = "圆滑"
         override val fontRoundnessSquare = "方正"
 
@@ -578,9 +621,14 @@ object CpStringsZh : CpStrings {
         override val note = "快捷键在任意界面生效；输入框获得焦点时不会触发（字母 / 数字键照常输入）。" +
             "点击任意一行可以重新录入键位。"
         override val unbound = "未绑定"
+        override val shortcutsEnabled = "启用键盘快捷键"
+        override val shortcutsEnabledNote = "关闭后仅保留返回键（Esc），其余自定义快捷键均不响应"
+        override val hardwareKeyboardStatusConnected = "已检测到实体外接键盘：键盘快捷键与自适应键鼠布局已自动启用"
+        override val hardwareKeyboardStatusDisconnected = "当前未检测到实体键盘：在接入外接 / 蓝牙键盘后将自动激活快捷键与键盘布局"
 
         override val categoryPlayback = "播放控制"
         override val categoryMode = "播放模式与收藏"
+        override val categoryPage = "页面翻页与操作"
         override val categoryNavigation = "导航与窗口"
 
         override val keySpace = "空格"
@@ -596,14 +644,48 @@ object CpStringsZh : CpStrings {
         override val actionSeekBackward = "快退 5 秒"
         override val actionSeekForward = "快进 5 秒"
         override val seekHint = "只在可拖动的曲目上生效（时长未知时自动忽略）"
+        override val actionVolumeUp = "增大音量"
+        override val actionVolumeUpHint = "以 5% 步进调高应用音量"
+        override val actionVolumeDown = "减小音量"
+        override val actionVolumeDownHint = "以 5% 步进调低应用音量"
+        override val actionToggleMute = "静音 / 恢复音量"
+        override val actionToggleMuteHint = "切换静音并记住上一次非零音量"
         override val actionToggleFavorite = "收藏 / 取消收藏"
         override val actionToggleFavoriteHint = "收藏当前播放的曲目；未登录时不生效"
         override val actionToggleShuffle = "随机播放"
         override val actionToggleShuffleHint = "开 / 关当前队列的随机播放"
         override val actionCycleRepeat = "切换循环模式"
         override val actionCycleRepeatHint = "关 → 列表循环 → 单曲循环 → 关"
+        override val actionToggleLyricsTranslation = "歌词翻译开关"
+        override val actionToggleLyricsTranslationHint = "切换当前歌词译文显示状态"
+        override val actionPageUp = "向上翻页"
+        override val actionPageUpHint = "将当前活动列表或页面向上滚动约一屏"
+        override val actionPageDown = "向下翻页"
+        override val actionPageDownHint = "将当前活动列表或页面向下滚动约一屏"
+        override val actionScrollToTop = "回到顶部"
+        override val actionScrollToTopHint = "快速滚动到当前活动列表或页面顶部"
+        override val actionScrollToBottom = "跳到底部"
+        override val actionScrollToBottomHint = "快速滚动到当前活动列表或页面底部"
+        override val actionPrevSubpage = "上一子页面"
+        override val actionPrevSubpageHint = "切换到上一个分页（如播放页 / 下载页子标签，或主导航上一项）"
+        override val actionNextSubpage = "下一子页面"
+        override val actionNextSubpageHint = "切换到下一个分页（如播放页 / 下载页子标签，或主导航下一项）"
+        override val actionRefreshPage = "刷新当前页"
+        override val actionRefreshPageHint = "触发当前页面内容的重新加载"
         override val actionBack = "返回上一级"
         override val actionBackHint = "等价于标题栏上的返回键：先退当前页面 / 面板，退无可退时不响应"
+        override val actionTogglePlayer = "展开 / 收起播放页"
+        override val actionTogglePlayerHint = "打开或关闭全屏播放界面"
+        override val actionToggleQueue = "打开 / 关闭播放队列"
+        override val actionToggleQueueHint = "在播放页或迷你播放器旁开关播放队列"
+        override val actionOpenSearch = "打开 / 聚焦搜索"
+        override val actionOpenSearchHint = "已在搜索或设置页时聚焦搜索框，否则前往搜索页"
+        override val actionOpenDownloads = "打开下载管理"
+        override val actionOpenDownloadsHint = "回到主界面并打开下载管理"
+        override val actionSwitchTab1 = "切换到第 1 个标签页"
+        override val actionSwitchTab2 = "切换到第 2 个标签页"
+        override val actionSwitchTab3 = "切换到第 3 个标签页"
+        override val actionSwitchTabHint = "返回主壳层并切换到对应主导航标签页"
         override val actionOpenSettings = "打开设置"
         override val actionOpenSettingsHint = "从任意页面回到主界面并打开设置"
 
@@ -1302,6 +1384,8 @@ object CpStringsZh : CpStrings {
         override val alreadyLatest = "已是最新版本"
         override val projectSection = "项目信息"
         override val githubProject = "GitHub 项目"
+        override val qqGroup = "软件与文档（QQ 群）"
+        override val qqGroupSubtitle = "群号 1095919920 · 安装包与使用文档"
         override val licensesAndThanks = "开源许可与致谢"
         override val licensesAndThanksSubtitle = "Apache-2.0 · 核心致谢 moss-apps/Flick 等开源项目"
         override val maintainerSection = "维护者"
@@ -1333,6 +1417,13 @@ object CpStringsZh : CpStrings {
     override val update: AppUpdateStrings = object : AppUpdateStrings {
         override val title = "发现新版本"
         override fun titleWithVersion(version: String) = "发现新版本 v$version"
+        override fun versionRange(currentVersion: String, targetVersion: String) =
+            "v$currentVersion → v$targetVersion"
+        override fun versionUpgradeSummary(currentVersion: String, targetVersion: String, versionCount: Int) =
+            "v$currentVersion → v$targetVersion · 已合并 $versionCount 个版本更新"
+        override fun combinedVersionsCount(versionCount: Int) = "已合并 $versionCount 个版本更新日志"
+        override val viewModeMerged = "合并日志"
+        override val viewModeByVersion = "按版本"
         override val changelogTitle = "更新日志"
         override val defaultChangelog = "此版本包含常规体验优化、性能改进与问题修复。\n建议保持更新以获得最佳使用体验。"
         override val viewDiffOnGithub = "在 GitHub 上查看完整代码差异对比"
@@ -1672,6 +1763,9 @@ object CpStringsZh : CpStrings {
         override fun apiGeneration(tag: String) = "接口代际: $tag"
         override fun startupFailed(error: String) = "启动/加载失败: $error"
         override val runtimeDiagnostics = "运行时底层诊断"
+        override val openProviderSupport = "打开音源反馈页"
+        override val providerIssues = "音源报告的问题"
+        override val affectedCapabilities = "受影响能力"
     }
 
 }

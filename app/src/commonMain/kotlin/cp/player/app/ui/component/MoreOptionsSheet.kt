@@ -19,18 +19,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import cp.player.app.ui.navigation.LocalAppNavigator
-import cp.player.core.music.ArtistSummary
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
@@ -57,6 +51,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,10 +67,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import cp.player.app.i18n.cpStrings
+import cp.player.app.ui.anim.ParabolicFlight
 import cp.player.app.ui.theme.cpSheetInnerSurface
-import cp.player.app.ui.util.rememberCoverImageRequest
+import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.app.ui.util.resized
+import cp.player.core.music.ArtistSummary
 import kotlinx.coroutines.launch
+import cp.player.app.ui.util.rememberCoverImageRequest
+import cp.player.core.music.TrackSummary
 
 /** Playlist sort order shared by the playlist options sheet and screen models. */
 typealias PlaylistSortType = cp.player.app.presentation.playlistdetail.PlaylistSortType
@@ -134,11 +136,8 @@ fun SongOptionsSheet(
     onShare: () -> Unit = {},
     onPlayMv: (() -> Unit)? = null,
     coverUrl: String? = null,
-    /** 所属专辑名。有它（或 [albumId]）时菜单里出现「查看专辑」。 */
     albumName: String? = null,
-    /** 所属专辑 id：有就直接进专辑页，不用再搜一次。 */
     albumId: Long? = null,
-    /** 结构化歌手列表（用于点击头部歌手跳转歌手主页；多歌手时弹出选择列表）。 */
     artists: List<ArtistSummary> = emptyList(),
     onAddToLocalPlaylist: (() -> Unit)? = null,
     onOpenInFileManager: (() -> Unit)? = null,
@@ -180,25 +179,61 @@ fun SongOptionsSheet(
 }
 
 @Composable
+fun SongOptionsSheet(
+    track: TrackSummary,
+    actions: SongMenuActions,
+    onDismiss: () -> Unit,
+) {
+    LegacyModalBottomSheet(onDismissRequest = onDismiss) {
+        SongOptionsSheetContent(
+            songName = track.name,
+            artistName = track.artist,
+            isFavorite = actions.isFavorite,
+            isDownloaded = actions.isDownloaded,
+            onDismiss = onDismiss,
+            onPlay = actions.onPlay,
+            onToggleFavorite = actions.onToggleFavorite,
+            favoriteLabel = actions.favoriteLabel,
+            onAddToQueue = actions.onAddToQueue,
+            onPlayNext = actions.onPlayNext,
+            onAddToPlaylist = actions.onAddToPlaylist,
+            onDownload = actions.onDownload,
+            onShowInfo = actions.onShowInfo,
+            onShare = actions.onShare,
+            onPlayMv = actions.onPlayMv,
+            coverUrl = track.coverUrl,
+            albumName = track.album,
+            albumId = track.albumId,
+            artists = track.artists,
+            onAddToLocalPlaylist = actions.onAddToLocalPlaylist,
+            onOpenInFileManager = actions.onOpenInFileManager,
+            onRemoveFromPlaylist = actions.onRemoveFromPlaylist,
+            onRemoveFromLibrary = actions.onRemoveFromLibrary,
+            onDelete = actions.onDelete,
+            deleteLabel = actions.deleteLabel,
+            onDislike = actions.onDislike,
+        )
+    }
+}
+
+@Composable
 internal fun SongOptionsSheetContent(
     songName: String,
     artistName: String,
     isFavorite: Boolean,
     isDownloaded: Boolean,
     onDismiss: () -> Unit,
-    onPlay: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onAddToQueue: () -> Unit,
-    onPlayNext: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    onDownload: () -> Unit,
-    onShowInfo: () -> Unit = {},
-    onShare: () -> Unit = {},
+    onPlay: (() -> Unit)?,
+    onToggleFavorite: (() -> Unit)?,
+    onAddToQueue: (() -> Unit)?,
+    onPlayNext: (() -> Unit)?,
+    onAddToPlaylist: (() -> Unit)?,
+    onDownload: (() -> Unit)?,
+    onShowInfo: (() -> Unit)? = {},
+    onShare: (() -> Unit)? = {},
     onPlayMv: (() -> Unit)? = null,
     coverUrl: String? = null,
-    /** 所属专辑名。有它（或 [albumId]）时菜单里出现「查看专辑」。 */
     albumName: String? = null,
-    /** 所属专辑 id：有就直接进专辑页，不用再搜一次。 */
     albumId: Long? = null,
     artists: List<ArtistSummary> = emptyList(),
     onAddToLocalPlaylist: (() -> Unit)? = null,
@@ -208,79 +243,60 @@ internal fun SongOptionsSheetContent(
     onDelete: (() -> Unit)? = null,
     deleteLabel: String? = null,
     onDislike: (() -> Unit)? = null,
+    favoriteLabel: String? = null,
 ) {
     val s = cpStrings()
+    val feedback = rememberSheetFeedback(onDismiss)
     val appNavigator = LocalAppNavigator.current
     val clickableArtists = remember(artists) { resolveClickableArtists(artists) }
     var showArtistPicker by remember { mutableStateOf(false) }
-    val onSubtitleArtistClick: (() -> Unit)? = if (clickableArtists.isNotEmpty()) {
-        {
-            if (clickableArtists.size == 1) {
-                onDismiss()
-                navigateToArtistProfile(appNavigator, clickableArtists.single())
-            } else {
-                showArtistPicker = true
-            }
-        }
-    } else null
-
-    // ── 查看专辑 ──────────────────────────────────────────────
-    // 有 albumId 就直跳专辑页；只有专辑名时先关弹层并跳去搜索/详情：
-    // ⚠️ 不要用 rememberCoroutineScope() 在弹窗里等网络搜完再 push——弹窗关了 scope 就被取消、
-    //    不关又让用户干等 2-3 秒，并且点完如果网络抖动还会没反应。改为用 AppModel.modelScope
-    //    或即时反馈；或者先立即尝试缓存/带 retry 搜索，期间按钮显示「正在查找专辑…」。
-    val appScope = cp.player.app.AppModel.modelScope
     var lookingUpAlbum by remember { mutableStateOf(false) }
+    val albumScope = cp.player.app.AppModel.modelScope
+    val onArtistClick: (() -> Unit)? = clickableArtists.takeIf { it.isNotEmpty() }?.let { entries ->
+        { if (entries.size == 1) { onDismiss(); navigateToArtistProfile(appNavigator, entries.single()) } else showArtistPicker = true }
+    }
     val openAlbum: () -> Unit = {
-        val targetId = albumId
-        if (targetId != null) {
-            onDismiss()
-            appNavigator.push(
-                cp.player.app.presentation.navigation.AppRoute.AlbumDetail(
-                    targetId,
-                    cp.player.core.music.AlbumSummary(
-                        id = targetId,
-                        name = albumName.orEmpty(),
-                        coverUrl = coverUrl,
-                        artistName = artistName,
-                        trackCount = 0,
-                    ),
-                )
-            )
-        } else if (!albumName.isNullOrBlank() && !lookingUpAlbum) {
-            val query = albumName.trim()
-            lookingUpAlbum = true
-            appScope.launch {
-                try {
-                    var result = cp.player.app.AppModel.musicRepository.search(query, cp.player.app.repository.SearchType.ALBUM)
-                    if (result is cp.player.core.BackendResult.Error) {
-                        kotlinx.coroutines.delay(350L)
-                        result = cp.player.app.AppModel.musicRepository.search(query, cp.player.app.repository.SearchType.ALBUM)
+        when {
+            albumId != null -> {
+                onDismiss()
+                appNavigator.push(cp.player.app.presentation.navigation.AppRoute.AlbumDetail(
+                    albumId,
+                    cp.player.core.music.AlbumSummary(albumId, albumName.orEmpty(), coverUrl, artistName, 0),
+                ))
+            }
+            !albumName.isNullOrBlank() && !lookingUpAlbum -> {
+                lookingUpAlbum = true
+                val query = albumName.trim()
+                albumScope.launch {
+                    try {
+                        var result = cp.player.app.AppModel.musicRepository.search(query, cp.player.app.repository.SearchType.ALBUM)
+                        if (result is cp.player.core.BackendResult.Error) {
+                            kotlinx.coroutines.delay(350L)
+                            result = cp.player.app.AppModel.musicRepository.search(query, cp.player.app.repository.SearchType.ALBUM)
+                        }
+                        val found = (result as? cp.player.core.BackendResult.Success)?.data?.albums.orEmpty()
+                            .firstOrNull { it.name.equals(query, true) }
+                        if (found != null) {
+                            onDismiss()
+                            appNavigator.push(cp.player.app.presentation.navigation.AppRoute.AlbumDetail(found.id, found))
+                        } else {
+                            cp.player.app.ui.util.UiEvents.notify("专辑查询失败，请重试")
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        cp.player.app.ui.util.UiEvents.notify("专辑搜索失败，请重试")
+                    } finally {
+                        lookingUpAlbum = false
                     }
-                    val albums = (result as? cp.player.core.BackendResult.Success)?.data?.albums.orEmpty()
-                    val best = albums.firstOrNull { it.name.equals(query, ignoreCase = true) }
-                        ?: albums.firstOrNull()
-                    if (best != null) {
-                        onDismiss()
-                        appNavigator.push(cp.player.app.presentation.navigation.AppRoute.AlbumDetail(best.id, best))
-                    } else if (result is cp.player.core.BackendResult.Error) {
-                        cp.player.app.ui.util.UiEvents.notify("专辑查询失败，请重试")
-                    } else {
-                        // 精准搜专辑未命中时兜底跳转到搜索页，避免点击毫无反馈
-                        onDismiss()
-                        appNavigator.push(cp.player.app.presentation.navigation.AppRoute.Search(query))
-                    }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    cp.player.app.ui.util.UiEvents.notify("专辑搜索失败，请重试")
-                } finally {
-                    lookingUpAlbum = false
                 }
             }
         }
     }
-
+    // 弹层内部的队列/下一首动作以菜单行自身为起点抛抛物线；歌名不同就不会串到别的曲子。
+    val actionSourceKey = remember(songName, artistName) {
+        "source/song-sheet:$songName|$artistName"
+    }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(
             Modifier.widthIn(max = 640.dp).fillMaxWidth()
@@ -294,83 +310,122 @@ internal fun SongOptionsSheetContent(
                     subtitle = artistName,
                     coverUrl = coverUrl,
                     circleCover = true,
-                    onSubtitleClick = onSubtitleArtistClick,
+                    onSubtitleClick = onArtistClick,
                 )
 
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SheetHeroButton(
-                        label = s.player.play,
-                        icon = Icons.Filled.PlayArrow,
-                        onClick = { onPlay(); onDismiss() },
-                        modifier = Modifier.weight(1f),
-                    )
-                    SheetIconButton(
-                        icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        label = if (isFavorite) s.contextMenu.unfavorite else s.contextMenu.favorite,
-                        onClick = { onToggleFavorite(); onDismiss() },
-                        containerColor = if (isFavorite) {
-                            MaterialTheme.colorScheme.primaryContainer
+                if (onPlay != null || onToggleFavorite != null || onShare != null) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onPlay != null) {
+                            SheetHeroButton(
+                                label = s.player.play,
+                                icon = Icons.Filled.PlayArrow,
+                                onClick = { feedback.run(s.library.play, { onPlay() }, true) },
+                                modifier = Modifier.weight(1f),
+                            )
                         } else {
-                            cpSheetInnerSurface()
-                        },
-                        contentColor = if (isFavorite) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    SheetIconButton(
-                        icon = Icons.Filled.Share,
-                        label = s.player.share,
-                        onClick = { onShare(); onDismiss() },
-                        containerColor = cpSheetInnerSurface(),
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        shape = CircleShape,
-                    )
+                            Spacer(Modifier.weight(1f))
+                        }
+                        if (onToggleFavorite != null) {
+                            val favLabel = favoriteLabel
+                                ?: if (isFavorite) s.contextMenu.unfavorite else s.contextMenu.favorite
+                            SheetIconButton(
+                                icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                label = favLabel,
+                                onClick = {
+                                    feedback.run(
+                                        if (isFavorite) s.library.unfavorited else s.library.favorited,
+                                        { onToggleFavorite() },
+                                        true,
+                                    )
+                                },
+                                containerColor = if (isFavorite) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    cpSheetInnerSurface()
+                                },
+                                contentColor = if (isFavorite) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        if (onShare != null) {
+                            SheetIconButton(
+                                icon = Icons.Filled.Share,
+                                label = s.player.share,
+                                onClick = { feedback.run(s.player.share, { onShare() }, true) },
+                                containerColor = cpSheetInnerSurface(),
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                shape = CircleShape,
+                            )
+                        }
+                    }
                 }
 
                 val actionRows = buildList {
-                    add(
-                        SheetAction(
-                            label = s.contextMenu.playNext,
-                            icon = Icons.Filled.SkipNext,
-                            onClick = { onPlayNext(); onDismiss() },
+                    if (onPlayNext != null) {
+                        add(
+                            SheetAction(
+                                label = s.contextMenu.playNext,
+                                icon = Icons.Filled.SkipNext,
+                                sourceKey = actionSourceKey,
+                                flightKind = ParabolicFlight.Kind.PLAY_NEXT,
+                                coverUrl = coverUrl,
+                                onClick = { feedback.run(s.library.playNext, { onPlayNext() }, true) },
+                            )
                         )
-                    )
-                    add(
-                        SheetAction(
-                            label = s.contextMenu.addToQueue,
-                            icon = Icons.AutoMirrored.Filled.QueueMusic,
-                            onClick = { onAddToQueue(); onDismiss() },
+                    }
+                    if (onAddToQueue != null) {
+                        add(
+                            SheetAction(
+                                label = s.contextMenu.addToQueue,
+                                icon = Icons.AutoMirrored.Filled.QueueMusic,
+                                sourceKey = actionSourceKey,
+                                flightKind = ParabolicFlight.Kind.ADD_TO_QUEUE,
+                                coverUrl = coverUrl,
+                                onClick = { feedback.run(s.library.queuedToPlay, { onAddToQueue() }, true) },
+                            )
                         )
-                    )
-                    add(
-                        SheetAction(
-                            label = if (isDownloaded) s.player.downloaded else s.player.download,
-                            icon = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                            enabled = !isDownloaded,
-                            onClick = { if (!isDownloaded) onDownload(); onDismiss() },
+                    }
+                    if (onDownload != null) {
+                        add(
+                            SheetAction(
+                                label = if (isDownloaded) s.player.downloaded else s.player.download,
+                                icon = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                                enabled = !isDownloaded,
+                                onClick = {
+                                    feedback.run(
+                                        if (isDownloaded) s.player.downloaded else s.player.download,
+                                        { if (!isDownloaded) onDownload() },
+                                        true,
+                                    )
+                                },
+                            )
                         )
-                    )
-                    add(
-                        SheetAction(
-                            label = s.contextMenu.playlist,
-                            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                            onClick = { onAddToPlaylist(); onDismiss() },
+                    }
+                    if (onAddToPlaylist != null) {
+                        add(
+                            SheetAction(
+                                label = s.contextMenu.playlist,
+                                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                onClick = { feedback.run(s.player.addToPlaylist, { onAddToPlaylist() }, true) },
+                            )
                         )
-                    )
-                    add(
-                        SheetAction(
-                            label = s.player.songInfo,
-                            icon = Icons.Filled.Info,
-                            onClick = { onShowInfo(); onDismiss() },
+                    }
+                    if (onShowInfo != null) {
+                        add(
+                            SheetAction(
+                                label = s.player.songInfo,
+                                icon = Icons.Filled.Info,
+                                onClick = { feedback.run(s.player.songInfo, { onShowInfo() }, true) },
+                            )
                         )
-                    )
-                    // 专辑入口：只有拿到专辑信息时才出现（纯本地文件没有专辑时不出现）。
+                    }
                     if (albumId != null || !albumName.isNullOrBlank()) {
                         add(
                             SheetAction(
@@ -386,7 +441,7 @@ internal fun SongOptionsSheetContent(
                             SheetAction(
                                 label = s.contextMenu.playMv,
                                 icon = Icons.Filled.SmartDisplay,
-                                onClick = { onPlayMv(); onDismiss() },
+                                onClick = { feedback.run(s.contextMenu.playMv, { onPlayMv() }, true) },
                             )
                         )
                     }
@@ -395,7 +450,13 @@ internal fun SongOptionsSheetContent(
                             SheetAction(
                                 label = s.contextMenu.addToLocalPlaylist,
                                 icon = Icons.Filled.AddCircleOutline,
-                                onClick = { onAddToLocalPlaylist(); onDismiss() },
+                                onClick = {
+                                    feedback.run(
+                                        s.contextMenu.addToLocalPlaylist,
+                                        { onAddToLocalPlaylist() },
+                                        true,
+                                    )
+                                },
                             )
                         )
                     }
@@ -404,7 +465,13 @@ internal fun SongOptionsSheetContent(
                             SheetAction(
                                 label = s.contextMenu.openInFileManager,
                                 icon = Icons.Filled.FolderOpen,
-                                onClick = { onOpenInFileManager(); onDismiss() },
+                                onClick = {
+                                    feedback.run(
+                                        s.contextMenu.openInFileManager,
+                                        { onOpenInFileManager() },
+                                        true,
+                                    )
+                                },
                             )
                         )
                     }
@@ -419,32 +486,34 @@ internal fun SongOptionsSheetContent(
                             SheetAction(
                                 label = s.player.dislike,
                                 icon = Icons.Filled.ThumbDown,
-                                onClick = { onDislike(); onDismiss() },
+                                onClick = { feedback.run(s.player.dislike, { onDislike() }, true) },
                             )
                         )
                     }
                     val removeAction = onRemoveFromPlaylist ?: onRemoveFromLibrary
                     if (removeAction != null) {
+                        val removeLabel = if (onRemoveFromPlaylist != null) {
+                            s.library.removeFromPlaylist
+                        } else {
+                            s.contextMenu.removeFromLibrary
+                        }
                         add(
                             SheetAction(
-                                label = if (onRemoveFromPlaylist != null) {
-                                    s.library.removeFromPlaylist
-                                } else {
-                                    s.contextMenu.removeFromLibrary
-                                },
+                                label = removeLabel,
                                 icon = if (onRemoveFromPlaylist != null) Icons.Filled.Delete else Icons.Filled.Close,
                                 danger = true,
-                                onClick = { removeAction(); onDismiss() },
+                                onClick = { feedback.run(removeLabel, { removeAction() }, true) },
                             )
                         )
                     }
                     if (onDelete != null) {
+                        val deleteText = deleteLabel ?: s.contextMenu.deleteLocalFile
                         add(
                             SheetAction(
-                                label = deleteLabel ?: s.contextMenu.deleteLocalFile,
+                                label = deleteText,
                                 icon = Icons.Filled.Delete,
                                 danger = true,
-                                onClick = { onDelete(); onDismiss() },
+                                onClick = { feedback.run(deleteText, { onDelete() }, true) },
                             )
                         )
                     }
@@ -454,7 +523,6 @@ internal fun SongOptionsSheetContent(
                 }
             }
         }
-
     if (showArtistPicker) {
         ArtistPickerSheet(
             artists = clickableArtists,
@@ -498,6 +566,8 @@ fun PlaylistOptionsSheet(
     dailyFeedAction: CpContextMenuItem? = null,
 ) {
     val s = cpStrings()
+    val feedback = rememberSheetFeedback(onDismiss)
+    val headerSourceKey = remember(playlistName) { "source/playlist-sheet:$playlistName" }
     val statusText = statusOverride ?: when {
         isOwner -> s.contextMenu.ownedPlaylist
         onConvertToPlaylist != null ->
@@ -519,6 +589,7 @@ fun PlaylistOptionsSheet(
                     subtitle = statusText,
                     coverUrl = coverUrl,
                     circleCover = false,
+                    sourceKey = headerSourceKey,
                 )
 
                 Row(
@@ -529,13 +600,16 @@ fun PlaylistOptionsSheet(
                     SheetHeroButton(
                         label = s.library.playAll,
                         icon = Icons.Filled.PlayArrow,
-                        onClick = { onPlay(); onDismiss() },
+                        onClick = { feedback.run(s.library.playAll, { onPlay() }, true) },
                         modifier = Modifier.weight(1f),
                     )
                     SheetIconButton(
                         icon = Icons.AutoMirrored.Filled.QueueMusic,
                         label = s.library.addToQueue,
-                        onClick = { onAddToQueue(); onDismiss() },
+                        sourceKey = headerSourceKey,
+                        flightKind = ParabolicFlight.Kind.ADD_TO_QUEUE,
+                        coverUrl = coverUrl,
+                        onClick = { feedback.run(s.library.queuedToPlay, { onAddToQueue() }, true) },
                         containerColor = cpSheetInnerSurface(),
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -543,7 +617,7 @@ fun PlaylistOptionsSheet(
                         SheetIconButton(
                             icon = Icons.Filled.Share,
                             label = s.contextMenu.sharePlaylist,
-                            onClick = { onShare(); onDismiss() },
+                            onClick = { feedback.run(s.contextMenu.sharePlaylist, { onShare() }, true) },
                             containerColor = cpSheetInnerSurface(),
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             shape = CircleShape,
@@ -557,7 +631,7 @@ fun PlaylistOptionsSheet(
                             SheetAction(
                                 label = dailyFeedAction.label,
                                 icon = Icons.Filled.SwapHoriz,
-                                onClick = { onDismiss(); dailyFeedAction.onClick() },
+                                onClick = { feedback.run(dailyFeedAction.label, { dailyFeedAction.onClick() }, true) },
                                 enabled = dailyFeedAction.enabled,
                             )
                         )
@@ -567,7 +641,7 @@ fun PlaylistOptionsSheet(
                             SheetAction(
                                 label = s.contextMenu.refreshPlaylist,
                                 icon = Icons.Filled.Refresh,
-                                onClick = { onRefresh(); onDismiss() },
+                                onClick = { feedback.run(s.contextMenu.refreshPlaylist, { onRefresh() }, true) },
                             )
                         )
                     }
@@ -576,7 +650,7 @@ fun PlaylistOptionsSheet(
                             SheetAction(
                                 label = s.library.downloadAll,
                                 icon = Icons.Filled.Download,
-                                onClick = { onDownload(); onDismiss() },
+                                onClick = { feedback.run(s.library.downloadAll, { onDownload() }, true) },
                             )
                         )
                     }
@@ -585,7 +659,7 @@ fun PlaylistOptionsSheet(
                             SheetAction(
                                 label = s.library.renamePlaylist,
                                 icon = Icons.Filled.Edit,
-                                onClick = { onRename(); onDismiss() },
+                                onClick = { feedback.run(s.library.renamePlaylist, { onRename() }, true) },
                             )
                         )
                     }
@@ -602,19 +676,31 @@ fun PlaylistOptionsSheet(
                                 label = s.contextMenu.sortDefaultShort,
                                 icon = Icons.AutoMirrored.Filled.List,
                                 selected = currentSort == PlaylistSortType.DEFAULT,
-                                onClick = { onSortChange?.invoke(PlaylistSortType.DEFAULT) },
+                                onClick = {
+                                    feedback.run(s.contextMenu.sortDefaultShort, {
+                                        onSortChange?.invoke(PlaylistSortType.DEFAULT)
+                                    }, false)
+                                },
                             ),
                             SheetAction(
                                 label = s.library.sortByName,
                                 icon = Icons.Filled.SortByAlpha,
                                 selected = currentSort == PlaylistSortType.NAME,
-                                onClick = { onSortChange?.invoke(PlaylistSortType.NAME) },
+                                onClick = {
+                                    feedback.run(s.library.sortByName, {
+                                        onSortChange?.invoke(PlaylistSortType.NAME)
+                                    }, false)
+                                },
                             ),
                             SheetAction(
                                 label = s.library.sortByArtist,
                                 icon = Icons.Filled.Person,
                                 selected = currentSort == PlaylistSortType.ARTIST,
-                                onClick = { onSortChange?.invoke(PlaylistSortType.ARTIST) },
+                                onClick = {
+                                    feedback.run(s.library.sortByArtist, {
+                                        onSortChange?.invoke(PlaylistSortType.ARTIST)
+                                    }, false)
+                                },
                             ),
                         )
                     )
@@ -622,20 +708,22 @@ fun PlaylistOptionsSheet(
 
                 val dangerRows = buildList {
                     if (onConvertToPlaylist != null) {
+                        val convertLabel = if (isFavorite) s.contextMenu.alreadyConverted else s.contextMenu.convertToPlaylist
                         add(
                             SheetAction(
-                                label = if (isFavorite) s.contextMenu.alreadyConverted else s.contextMenu.convertToPlaylist,
+                                label = convertLabel,
                                 icon = if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkAdd,
-                                onClick = { onConvertToPlaylist(); onDismiss() },
+                                onClick = { feedback.run(convertLabel, { onConvertToPlaylist() }, true) },
                             )
                         )
                     } else if (onToggleFavorite != null) {
+                        val favoriteLabel = if (isFavorite) s.library.unfavoritePlaylist else s.library.favoritePlaylist
                         add(
                             SheetAction(
-                                label = if (isFavorite) s.library.unfavoritePlaylist else s.library.favoritePlaylist,
+                                label = favoriteLabel,
                                 icon = if (isFavorite) Icons.Filled.BookmarkRemove else Icons.Filled.BookmarkAdd,
                                 danger = isFavorite,
-                                onClick = { onToggleFavorite(); onDismiss() },
+                                onClick = { feedback.run(favoriteLabel, { onToggleFavorite() }, true) },
                             )
                         )
                     }
@@ -645,7 +733,7 @@ fun PlaylistOptionsSheet(
                                 label = s.library.deletePlaylist,
                                 icon = Icons.Filled.Delete,
                                 danger = true,
-                                onClick = { onDelete(); onDismiss() },
+                                onClick = { feedback.run(s.library.deletePlaylist, { onDelete() }, true) },
                             )
                         )
                     }
@@ -670,6 +758,9 @@ private data class SheetAction(
     val enabled: Boolean = true,
     val danger: Boolean = false,
     val selected: Boolean = false,
+    val sourceKey: String? = null,
+    val flightKind: ParabolicFlight.Kind? = null,
+    val coverUrl: String? = null,
 )
 
 @Composable
@@ -678,6 +769,7 @@ private fun SheetHeader(
     subtitle: String,
     coverUrl: String?,
     circleCover: Boolean,
+    sourceKey: String? = null,
     onSubtitleClick: (() -> Unit)? = null,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -716,11 +808,7 @@ private fun SheetHeader(
                 fontWeight = if (onSubtitleClick != null) FontWeight.Medium else FontWeight.Normal,
                 color = if (onSubtitleClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                modifier = if (onSubtitleClick != null) {
-                    Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onSubtitleClick)
-                } else Modifier,
+                modifier = if (onSubtitleClick != null) Modifier.clickable(onClick = onSubtitleClick) else Modifier,
             )
         }
     }
@@ -766,9 +854,16 @@ private fun SheetIconButton(
     containerColor: Color = cpSheetInnerSurface(),
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     shape: Shape = CircleShape,
+    sourceKey: String? = null,
+    flightKind: ParabolicFlight.Kind? = null,
+    coverUrl: String? = null,
 ) {
     Surface(
-        onClick = onClick,
+        onClick = {
+            // 弹层是独立 Popup，不能用自身控件坐标当飞行起点（会从整窗左上角飞出）。
+            if (flightKind != null) ParabolicFlight.launchFromSheet(flightKind, coverUrl)
+            onClick()
+        },
         modifier = Modifier.size(SheetHeroSize),
         shape = shape,
         color = containerColor,
@@ -818,7 +913,13 @@ private fun SheetActionRow(action: SheetAction, index: Int, total: Int) {
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
-        onClick = action.onClick,
+        onClick = {
+            // 同上：弹层内动作统一用宿主底部起点，不复用 Popup 局部坐标。
+            if (action.flightKind != null) {
+                ParabolicFlight.launchFromSheet(action.flightKind, action.coverUrl)
+            }
+            action.onClick()
+        },
         enabled = action.enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = SheetRowMinHeight),
         shape = legacySegmentShape(index, total),

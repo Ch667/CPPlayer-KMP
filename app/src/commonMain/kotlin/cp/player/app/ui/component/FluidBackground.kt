@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.materialkolor.hct.Hct
 import cp.player.app.AppModel
+import cp.player.app.ui.theme.FluidBackgroundStyle
 import cp.player.app.ui.theme.LocalIsDarkTheme
 import cp.player.app.ui.util.DesktopShell
 import kotlinx.coroutines.delay
@@ -86,7 +87,15 @@ fun Modifier.cpFluidBackground(
     playing: Boolean? = null,
 ): Modifier {
     if (!enabled) return this.background(fallback)
+    val style by AppModel.fluidBackgroundStyleFlow.collectAsState()
+    val playerCoverScope by AppModel.playerCoverScopeFlow.collectAsState()
 
+    // "Frosted Cover" 模式：直接显示模糊的封面图
+    if (style == FluidBackgroundStyle.FROSTED_COVER) {
+        return this.cpFrostedCoverBackground(coverUrl, fallback, pauseShaderAnimation, playing)
+    }
+
+    // "Classic" 模式：保持原有逻辑（封面色板驱动的流体渐变）
     val scheme = MaterialTheme.colorScheme
     val dark = LocalIsDarkTheme.current
     val darkOverlay = if (dark) AppModel.fluidBackgroundDarkOverlayFlow.collectAsState() else null
@@ -105,14 +114,21 @@ fun Modifier.cpFluidBackground(
         } else null
     }
 
-    val effectivePalette: List<Color> = remember(palette, customCoverPalette, currentCoverPalette, primary, base, dark) {
-        val current = currentCoverPalette
-        when {
-            !palette.isNullOrEmpty() -> palette
-            customCoverPalette != null -> customCoverPalette
-            current != null -> current
-            else -> buildFluidPalette(primary, base, dark)
-        }
+    // 大播放器是否吃封面色由「播放器取色范围」决定，与全局 ColorSource 无关。
+    // 显式 palette 始终优先（调用方 / 测试可强指定），allowCover=false 时直接回退主题色板。
+    val allowCover = playerCoverScope.appliesToFull()
+    val effectivePalette: List<Color> = remember(
+        palette, customCoverPalette, currentCoverPalette, primary, base, dark, allowCover,
+    ) {
+        resolveFluidPalette(
+            explicit = palette,
+            cachedCover = customCoverPalette,
+            currentCover = currentCoverPalette,
+            primary = primary,
+            base = base,
+            dark = dark,
+            allowCover = allowCover,
+        )
     }
 
     val targetFps by AppModel.fluidBackgroundFpsFlow.collectAsState()
@@ -159,13 +175,32 @@ fun Modifier.cpFluidBackground(
 }
 
 /**
+ * 解析流体背景色板。抽成纯函数是为了让「播放器取色范围」的门控可以单测：
+ * 关闭封面取色时，即便缓存里已有封面色盘也必须回退到主题色板。
+ */
+internal fun resolveFluidPalette(
+    explicit: List<Color>?,
+    cachedCover: List<Color>?,
+    currentCover: List<Color>?,
+    primary: Color,
+    base: Color,
+    dark: Boolean,
+    allowCover: Boolean,
+): List<Color> = when {
+    !explicit.isNullOrEmpty() -> explicit
+    allowCover && cachedCover != null -> cachedCover
+    allowCover && currentCover != null -> currentCover
+    else -> buildFluidPalette(primary, base, dark)
+}
+
+/**
  * 读取播放器当前是否在播放。
  *
  * 单独抽出来是为了让测试能用 [cpFluidBackground] 的 `playing` 参数短路这条依赖：
  * 桌面单测进程不初始化 `MusicBackend`，读 `AppModel.playback` 会直接抛。
  */
 @Composable
-private fun rememberPlaybackIsPlaying(): Boolean {
+internal fun rememberPlaybackIsPlaying(): Boolean {
     val state by AppModel.playback.state.collectAsState()
     return state.isPlaying
 }
@@ -338,20 +373,20 @@ private fun sanitizeAndBoostPalette(palette: List<Color>, primary: Color, isDark
         return buildFluidPalette(primary, rawBase, isDark)
     }
 
-    // 补偿彩度：Tone 下压同时适当补偿 Chroma，深色浓郁如宝石，浅色水彩透光
+    // 补偿彩度：Tone 下压同时适当补偿 Chroma，深色浓郁如宝石，浅色水彩透光洁净
     val boostedBlobs = rawBlobs.map { color ->
         val hct = Hct.fromInt(color.toArgb())
-        val targetTone = if (isDark) hct.tone.coerceIn(40.0, 52.0) else hct.tone.coerceIn(74.0, 84.0)
+        val targetTone = if (isDark) hct.tone.coerceIn(40.0, 52.0) else hct.tone.coerceIn(79.0, 87.0)
         val targetChroma = if (isDark) {
             (hct.chroma * 1.18).coerceIn(66.0, 88.0)
         } else {
-            hct.chroma.coerceIn(34.0, 50.0)
+            hct.chroma.coerceIn(30.0, 44.0)
         }
         blobColor(hct.hue, targetChroma, targetTone)
     }
 
-    val baseTone = if (isDark) 11.0 else 97.5
-    val baseChroma = if (isDark) 18.0 else 4.0
+    val baseTone = if (isDark) 11.0 else 98.2
+    val baseChroma = if (isDark) 18.0 else 2.2
     val cleanedBase = blobColor(Hct.fromInt(rawBase.toArgb()).hue, baseChroma, baseTone)
 
     return boostedBlobs + cleanedBase
@@ -360,7 +395,7 @@ private fun sanitizeAndBoostPalette(palette: List<Color>, primary: Color, isDark
 /**
  * 叠加在流体背景之上的多段非线性柔和暗角与安全阅读遮罩。
  */
-private fun Modifier.fluidVignetteAndScrim(isDark: Boolean, darkOverlay: State<Boolean>?): Modifier = drawWithCache {
+internal fun Modifier.fluidVignetteAndScrim(isDark: Boolean, darkOverlay: State<Boolean>?): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return@drawWithCache onDrawWithContent { drawContent() }
@@ -420,7 +455,7 @@ private fun Modifier.fluidVignetteAndScrim(isDark: Boolean, darkOverlay: State<B
  * 播放 / 暂停的速度系数：播放 1.0，暂停 0.5，切换时平滑过渡。
  */
 @Composable
-private fun rememberFluidVelocity(isPlaying: Boolean): Animatable<Float, AnimationVector1D> {
+internal fun rememberFluidVelocity(isPlaying: Boolean): Animatable<Float, AnimationVector1D> {
     val velocity = remember { Animatable(if (isPlaying) 1f else FluidIdleVelocity) }
     LaunchedEffect(isPlaying) {
         val target = if (isPlaying) 1f else FluidIdleVelocity
@@ -445,7 +480,7 @@ private fun rememberFluidVelocity(isPlaying: Boolean): Animatable<Float, Animati
  * 后者在速度系数下降的瞬间会把相位一起缩小，视觉上就是色团倒带。
  */
 @Composable
-private fun rememberFluidTime(
+internal fun rememberFluidTime(
     fpsConfig: FluidFpsConfig,
     paused: Boolean,
     speed: Float,
@@ -705,20 +740,20 @@ object CpFluidBackgroundDefaults {
 private val BlobHueOffsets = doubleArrayOf(-42.0, 10.0, 46.0)
 private val DarkBlobTones = doubleArrayOf(48.0, 54.0, 42.0)
 private val DarkBlobChromas = doubleArrayOf(74.0, 82.0, 66.0)
-private val LightBlobTones = doubleArrayOf(78.0, 84.0, 74.0)
-private val LightBlobChromas = doubleArrayOf(44.0, 36.0, 48.0)
+private val LightBlobTones = doubleArrayOf(82.0, 86.0, 80.0)
+private val LightBlobChromas = doubleArrayOf(40.0, 34.0, 42.0)
 
 /**
  * 主题色 → 默认 Apple 风格网格色板（无封面或取色未就绪时的回退）。
  */
-private fun buildFluidPalette(primary: Color, base: Color, dark: Boolean): List<Color> {
+internal fun buildFluidPalette(primary: Color, base: Color, dark: Boolean): List<Color> {
     val hue = Hct.fromInt(primary.toArgb()).hue
     val tones = if (dark) DarkBlobTones else LightBlobTones
     val chromas = if (dark) DarkBlobChromas else LightBlobChromas
     val effectiveBase = if (dark) {
         blobColor(hue, 18.0, 11.0)
     } else {
-        blobColor(hue, 4.0, 97.5)
+        blobColor(hue, 2.2, 98.2)
     }
     return List(tones.size) { i -> blobColor(hue + BlobHueOffsets[i], chromas[i], tones[i]) } + effectiveBase
 }

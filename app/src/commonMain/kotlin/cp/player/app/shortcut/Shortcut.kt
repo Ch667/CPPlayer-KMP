@@ -4,12 +4,16 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import cp.player.app.i18n.CpStrings
+import cp.player.app.platform.desktopPlatform
+
+internal fun isMacOsShortcutPlatform(): Boolean = desktopPlatform() == "macos"
 
 /**
- * 桌面端快捷键的声明（动作清单 / 默认绑定 / 序列化格式）。
+ * 快捷键声明（动作清单 / 默认绑定 / 序列化格式）。
  *
  * 分层设计：
  * 1. [ShortcutKey] —— 可绑定的按键定义与稳定 token；
@@ -147,9 +151,10 @@ fun ShortcutKey.labelOf(strings: CpStrings): String = when {
 /**
  * 一个「修饰键 + 主键」的组合。
  *
- * 修饰键只有 Ctrl / Shift / Alt 三个：**Meta（Win 键）刻意不支持** ——
- * 它在 Windows 上基本被系统占用（Win+方向键 = 贴边、Win+D = 显示桌面），
- * 绑了也抢不到事件，放进设置页只会让用户白折腾。
+ * 修饰键包含 Ctrl / Shift / Alt / Meta：
+ * - Windows / Linux：Meta（Win 键）默认被系统占用，录制器仅采集 Ctrl / Shift / Alt；
+ * - macOS：Meta 对应 Command（⌘），作为默认主修饰键（如 `⌘ + ,`、`⌘ + ←`）；
+ * - Android 外接键盘：同时支持 Ctrl / Shift / Alt / Meta。
  *
  * [matches] 是**全等**匹配：绑 `Ctrl+←` 就不会被 `Ctrl+Shift+←` 触发。
  * 这是刻意的 —— 两个动作绑成「一个是另一个的前缀」时，靠全等才能让两个都可达
@@ -160,30 +165,48 @@ data class ShortcutBinding(
     val ctrl: Boolean = false,
     val shift: Boolean = false,
     val alt: Boolean = false,
+    val meta: Boolean = false,
 ) {
-    /** 纯值匹配（单元测试直接调它，不需要伪造平台按键事件）。 */
+    /** 纯值匹配（兼容四参旧签名，meta 视为 false）。 */
     fun matches(key: Key, ctrl: Boolean, shift: Boolean, alt: Boolean): Boolean =
-        this.key.key == key && this.ctrl == ctrl && this.shift == shift && this.alt == alt
+        matches(key, ctrl, shift, alt, meta = false)
+
+    /** 纯值全等匹配（单元测试直接调它，不需要伪造平台按键事件）。 */
+    fun matches(key: Key, ctrl: Boolean, shift: Boolean, alt: Boolean, meta: Boolean): Boolean =
+        this.key.key == key &&
+            this.ctrl == ctrl &&
+            this.shift == shift &&
+            this.alt == alt &&
+            this.meta == meta
 
     fun matches(event: KeyEvent): Boolean =
-        matches(event.key, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed)
+        matches(event.key, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed, event.isMetaPressed)
 
     /**
-     * 给用户看的名字，如 `Ctrl+Shift+←`。
+     * 给用户看的名字，如 `Ctrl + Shift + ←` 或 macOS 下的 `⌘ + Shift + ←`。
      *
      * ⚠️ 必须传 [strings]：主键名可能带 CJK（空格 / 回车 / 退格），写死成中文的话
      * 英文界面下 `Ctrl + 空格` 会变成 `Ctrl + Space` 里夹一个中文词。
      */
-    fun displayName(strings: CpStrings): String =
+    fun displayName(strings: CpStrings, isMacOs: Boolean = isMacOsShortcutPlatform()): String =
         buildString {
-            if (ctrl) append("Ctrl + ")
-            if (shift) append("Shift + ")
-            if (alt) append("Alt + ")
+            if (isMacOs) {
+                if (ctrl) append("Ctrl + ")
+                if (alt) append("Option + ")
+                if (shift) append("Shift + ")
+                if (meta) append("⌘ + ")
+            } else {
+                if (ctrl) append("Ctrl + ")
+                if (shift) append("Shift + ")
+                if (alt) append("Alt + ")
+                if (meta) append("Meta + ")
+            }
             append(key.labelOf(strings))
         }
 
-    /** 落盘格式：`ctrl+shift+left`（修饰键固定顺序，不与 UI 文案耦合）。 */
+    /** 落盘格式：`ctrl+shift+left` / `meta+comma`（修饰键固定顺序，不与 UI 文案耦合）。 */
     fun serialize(): String = buildString {
+        if (meta) append("meta+")
         if (ctrl) append("ctrl+")
         if (shift) append("shift+")
         if (alt) append("alt+")
@@ -197,9 +220,11 @@ data class ShortcutBinding(
             var ctrl = false
             var shift = false
             var alt = false
+            var meta = false
             var keyToken: String? = null
             raw.split('+').forEach { part ->
                 when (part) {
+                    "meta", "cmd" -> meta = true
                     "ctrl" -> ctrl = true
                     "shift" -> shift = true
                     "alt" -> alt = true
@@ -209,7 +234,7 @@ data class ShortcutBinding(
                 }
             }
             val key = keyToken?.let { ShortcutKey.ofToken(it) } ?: return null
-            return ShortcutBinding(key, ctrl, shift, alt)
+            return ShortcutBinding(key, ctrl, shift, alt, meta)
         }
     }
 }
@@ -220,11 +245,12 @@ data class ShortcutBinding(
  * 设置页里的分组标题。按「用户想干什么」划分，不按代码模块划分。
  *
  * 标题是 `(CpStrings) -> String` 而不是 `String`：枚举构造参数在类加载时就定死，
- * 那里读不到语言状态，写死等于「英文界面下这三个分组标题永远是中文」。
+ * 那里读不到语言状态，写死等于「英文界面下分组标题永远是中文」。
  */
 enum class ShortcutCategory(val titleOf: (CpStrings) -> String) {
     PLAYBACK({ it.shortcuts.categoryPlayback }),
     MODE({ it.shortcuts.categoryMode }),
+    PAGE({ it.shortcuts.categoryPage }),
     NAVIGATION({ it.shortcuts.categoryNavigation }),
 }
 
@@ -279,6 +305,27 @@ enum class ShortcutAction(
         defaultBinding = ShortcutBinding(ShortcutKey.RIGHT, ctrl = true),
         hintOf = { it.shortcuts.seekHint },
     ),
+    VOLUME_UP(
+        id = "volume_up",
+        labelOf = { it.shortcuts.actionVolumeUp },
+        category = ShortcutCategory.PLAYBACK,
+        defaultBinding = ShortcutBinding(ShortcutKey.UP, ctrl = true),
+        hintOf = { it.shortcuts.actionVolumeUpHint },
+    ),
+    VOLUME_DOWN(
+        id = "volume_down",
+        labelOf = { it.shortcuts.actionVolumeDown },
+        category = ShortcutCategory.PLAYBACK,
+        defaultBinding = ShortcutBinding(ShortcutKey.DOWN, ctrl = true),
+        hintOf = { it.shortcuts.actionVolumeDownHint },
+    ),
+    TOGGLE_MUTE(
+        id = "toggle_mute",
+        labelOf = { it.shortcuts.actionToggleMute },
+        category = ShortcutCategory.PLAYBACK,
+        defaultBinding = ShortcutBinding(ShortcutKey.M),
+        hintOf = { it.shortcuts.actionToggleMuteHint },
+    ),
     TOGGLE_FAVORITE(
         id = "toggle_favorite",
         labelOf = { it.shortcuts.actionToggleFavorite },
@@ -300,12 +347,117 @@ enum class ShortcutAction(
         defaultBinding = ShortcutBinding(ShortcutKey.R),
         hintOf = { it.shortcuts.actionCycleRepeatHint },
     ),
+    TOGGLE_LYRICS_TRANSLATION(
+        id = "toggle_lyrics_translation",
+        labelOf = { it.shortcuts.actionToggleLyricsTranslation },
+        category = ShortcutCategory.MODE,
+        defaultBinding = ShortcutBinding(ShortcutKey.T),
+        hintOf = { it.shortcuts.actionToggleLyricsTranslationHint },
+    ),
+    PAGE_UP(
+        id = "page_up",
+        labelOf = { it.shortcuts.actionPageUp },
+        category = ShortcutCategory.PAGE,
+        defaultBinding = ShortcutBinding(ShortcutKey.PAGE_UP),
+        hintOf = { it.shortcuts.actionPageUpHint },
+    ),
+    PAGE_DOWN(
+        id = "page_down",
+        labelOf = { it.shortcuts.actionPageDown },
+        category = ShortcutCategory.PAGE,
+        defaultBinding = ShortcutBinding(ShortcutKey.PAGE_DOWN),
+        hintOf = { it.shortcuts.actionPageDownHint },
+    ),
+    SCROLL_TO_TOP(
+        id = "scroll_to_top",
+        labelOf = { it.shortcuts.actionScrollToTop },
+        category = ShortcutCategory.PAGE,
+        defaultBinding = ShortcutBinding(ShortcutKey.HOME),
+        hintOf = { it.shortcuts.actionScrollToTopHint },
+    ),
+    SCROLL_TO_BOTTOM(
+        id = "scroll_to_bottom",
+        labelOf = { it.shortcuts.actionScrollToBottom },
+        category = ShortcutCategory.PAGE,
+        defaultBinding = ShortcutBinding(ShortcutKey.END),
+        hintOf = { it.shortcuts.actionScrollToBottomHint },
+    ),
+    PREV_SUBPAGE(
+        id = "prev_subpage",
+        labelOf = { it.shortcuts.actionPrevSubpage },
+        category = ShortcutCategory.PAGE,
+        defaultBinding = ShortcutBinding(ShortcutKey.BRACKET_LEFT),
+        hintOf = { it.shortcuts.actionPrevSubpageHint },
+    ),
+    NEXT_SUBPAGE(
+        id = "next_subpage",
+        labelOf = { it.shortcuts.actionNextSubpage },
+        category = ShortcutCategory.PAGE,
+        defaultBinding = ShortcutBinding(ShortcutKey.BRACKET_RIGHT),
+        hintOf = { it.shortcuts.actionNextSubpageHint },
+    ),
+    REFRESH_PAGE(
+        id = "refresh_page",
+        labelOf = { it.shortcuts.actionRefreshPage },
+        category = ShortcutCategory.PAGE,
+        defaultBinding = ShortcutBinding(ShortcutKey.R, ctrl = true),
+        hintOf = { it.shortcuts.actionRefreshPageHint },
+    ),
     BACK(
         id = "back",
         labelOf = { it.shortcuts.actionBack },
         category = ShortcutCategory.NAVIGATION,
         defaultBinding = ShortcutBinding(ShortcutKey.ESCAPE),
         hintOf = { it.shortcuts.actionBackHint },
+    ),
+    TOGGLE_PLAYER(
+        id = "toggle_player",
+        labelOf = { it.shortcuts.actionTogglePlayer },
+        category = ShortcutCategory.NAVIGATION,
+        defaultBinding = ShortcutBinding(ShortcutKey.P),
+        hintOf = { it.shortcuts.actionTogglePlayerHint },
+    ),
+    TOGGLE_QUEUE(
+        id = "toggle_queue",
+        labelOf = { it.shortcuts.actionToggleQueue },
+        category = ShortcutCategory.NAVIGATION,
+        defaultBinding = ShortcutBinding(ShortcutKey.Q),
+        hintOf = { it.shortcuts.actionToggleQueueHint },
+    ),
+    OPEN_SEARCH(
+        id = "open_search",
+        labelOf = { it.shortcuts.actionOpenSearch },
+        category = ShortcutCategory.NAVIGATION,
+        defaultBinding = ShortcutBinding(ShortcutKey.F, ctrl = true),
+        hintOf = { it.shortcuts.actionOpenSearchHint },
+    ),
+    OPEN_DOWNLOADS(
+        id = "open_downloads",
+        labelOf = { it.shortcuts.actionOpenDownloads },
+        category = ShortcutCategory.NAVIGATION,
+        defaultBinding = ShortcutBinding(ShortcutKey.J, ctrl = true),
+        hintOf = { it.shortcuts.actionOpenDownloadsHint },
+    ),
+    SWITCH_TAB_1(
+        id = "switch_tab_1",
+        labelOf = { it.shortcuts.actionSwitchTab1 },
+        category = ShortcutCategory.NAVIGATION,
+        defaultBinding = ShortcutBinding(ShortcutKey.ONE, ctrl = true),
+        hintOf = { it.shortcuts.actionSwitchTabHint },
+    ),
+    SWITCH_TAB_2(
+        id = "switch_tab_2",
+        labelOf = { it.shortcuts.actionSwitchTab2 },
+        category = ShortcutCategory.NAVIGATION,
+        defaultBinding = ShortcutBinding(ShortcutKey.TWO, ctrl = true),
+        hintOf = { it.shortcuts.actionSwitchTabHint },
+    ),
+    SWITCH_TAB_3(
+        id = "switch_tab_3",
+        labelOf = { it.shortcuts.actionSwitchTab3 },
+        category = ShortcutCategory.NAVIGATION,
+        defaultBinding = ShortcutBinding(ShortcutKey.THREE, ctrl = true),
+        hintOf = { it.shortcuts.actionSwitchTabHint },
     ),
     OPEN_SETTINGS(
         id = "open_settings",
@@ -315,6 +467,15 @@ enum class ShortcutAction(
         hintOf = { it.shortcuts.actionOpenSettingsHint },
     ),
     ;
+
+    /**
+     * 返回指定平台下的默认绑定：macOS 将默认的 `Ctrl` 映射为 Command（`⌘` / `meta`）。
+     */
+    fun defaultBindingFor(isMacOs: Boolean = isMacOsShortcutPlatform()): ShortcutBinding? {
+        val base = defaultBinding ?: return null
+        if (!isMacOs || !base.ctrl || base.meta) return base
+        return base.copy(ctrl = false, meta = true)
+    }
 
     companion object {
         fun of(id: String): ShortcutAction? = entries.firstOrNull { it.id == id }

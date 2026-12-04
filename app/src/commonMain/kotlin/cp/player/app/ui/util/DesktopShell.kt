@@ -48,6 +48,15 @@ object DesktopShell {
     /** 请求桌面壳层打开「设置」内嵌面板。 */
     var settingsRequested by mutableStateOf(false)
 
+    /** 请求主壳层打开「下载管理」。 */
+    var downloadsRequested by mutableStateOf(false)
+
+    /** 请求主壳层打开并聚焦「搜索」。 */
+    var openSearchRequested by mutableStateOf(false)
+
+    /** 请求主壳层切换到的主导航页序号（0 起）。 */
+    var requestedTabIndex by mutableStateOf<Int?>(null)
+
     /**
      * 请求：「**先弹回主壳层**，再打开设置面板」——供桌面全局快捷键（默认 `Ctrl + ,`）用。
      *
@@ -59,9 +68,21 @@ object DesktopShell {
      *
      * 两个动作（弹回主壳层 + 发指令）由 `App.kt` 的根 Navigator 作用域**按顺序**执行，
      * 因为按键回调（`Main.kt` 的顶层函数）拿不到 Navigator。协议与其它指令一致：
-     * 写入方只置 `true`，消费方执行完立刻置回 `false`。
+     * 写入方只置 `true`，消费方执行完立刻置回 `false` 。
      */
     var openSettingsFromShortcut by mutableStateOf(false)
+
+    /** 快捷键请求打开「搜索」：由 `App.kt` 先收起播放页并回到主壳层再派发。 */
+    var openSearchFromShortcut by mutableStateOf(false)
+
+    /** 快捷键请求打开「下载管理」：由 `App.kt` 先收起播放页并回到主壳层再派发。 */
+    var openDownloadsFromShortcut by mutableStateOf(false)
+
+    /** 快捷键请求切换主标签页（0 起）：由 `App.kt` 先收起播放页并回到主壳层再派发。 */
+    var switchTabIndexFromShortcut by mutableStateOf<Int?>(null)
+
+    /** 快捷键请求展开 / 收起全屏播放页：由 `App.kt` 持有 `playerOverlay` 消费。 */
+    var togglePlayerFromShortcut by mutableStateOf(false)
 
     /**
      * 请求桌面壳层打开「消息」内嵌面板。
@@ -153,6 +174,14 @@ object DesktopShell {
 
     /** 桌面消息面板打开会话时隐藏根层 MiniPlayer，避免遮住固定输入栏。 */
     var miniPlayerBlockedByChat by mutableStateOf(false)
+
+    /**
+     * 桌面侧栏当前实际占用宽度（px），由 `DesktopSidebar` 发布。
+     *
+     * 根层 MiniPlayer 横跨整个窗口，绘制顺序又在页面之上 —— 不读这个宽度它就会
+     * 从侧栏底下穿过去，把 rail 的歌单 / 设置项压住。0 表示侧栏不在组合里。
+     */
+    var sidebarOccupiedWidthPx by mutableStateOf(0f)
 
     // —— 路由页标题（push 出去的页面）——
 

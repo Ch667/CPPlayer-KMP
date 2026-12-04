@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
 
 /**
  * [PlaybackController] 的平台无关实现。
@@ -573,6 +574,10 @@ class PlaybackControllerImpl(
 
     override fun preloadNext() {
         mediaLoader.preloadNext()
+    }
+
+    override fun setSongCacheEnabled(enabled: Boolean) {
+        mediaLoader.setSongCacheEnabled(enabled)
     }
 
     // ============ 睡眠定时 ============

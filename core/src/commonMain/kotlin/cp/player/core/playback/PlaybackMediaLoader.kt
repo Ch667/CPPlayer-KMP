@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
 
 /**
  * 播放媒体装载、格式解析、网络/本地回退、流缓存与预加载协同管理组件。
@@ -88,6 +89,16 @@ internal class PlaybackMediaLoader(
     } ?: PlaybackSessionSettings.DEFAULT_PRELOAD_NEXT
         private set
 
+    /**
+     * 是否把播放过的歌曲后台写入磁盘缓存。
+     *
+     * 与 [preloadNextEnabled] 分开：预加载只缓冲下一首，缓存则把整首落盘供离线/复用。
+     */
+    var songCacheEnabled: Boolean = playbackModeSettings?.let {
+        PlaybackSessionSettings.songCacheEnabled(it)
+    } ?: PlaybackSessionSettings.DEFAULT_SONG_CACHE_ENABLED
+        private set
+
     @Volatile var engineReady = false
         private set
 
@@ -148,6 +159,16 @@ internal class PlaybackMediaLoader(
         }
     }
 
+    fun setSongCacheEnabled(enabled: Boolean) {
+        songCacheEnabled = enabled
+        playbackModeSettings?.putString(PlaybackSessionSettings.KEY_SONG_CACHE_ENABLED, enabled.toString())
+        if (!enabled) {
+            localizeJob?.cancel()
+            localizeJob = null
+            if (getState().isLocalizing) updateState { it.copy(isLocalizing = false) }
+        }
+    }
+
     fun preloadNext() {
         triggerPreloadNext()
     }
@@ -192,7 +213,7 @@ internal class PlaybackMediaLoader(
         activeHandoff = null
         cancelRetry()
         cancelPreload()
-        fadeController.onTrackPreparing()
+        fadeController.onNativeTrackStarted()
         loadJob?.cancel()
         scrobbler.flush()
         scrobbler.resetCounts()
@@ -297,6 +318,10 @@ internal class PlaybackMediaLoader(
         }
         deferredSeek = null
         platform.seekTo(target)
+        if (platform.supportsGaplessQueue) {
+            preloadedKey = null
+            triggerPreloadNext()
+        }
     }
 
     private suspend fun switchToLocal(mediaId: String, path: String, target: Long) {
@@ -619,7 +644,7 @@ internal class PlaybackMediaLoader(
                     )
                     if (restartIfSourceChanged(mediaId, namespace, gen)) return@launch
                     val fallbackUrl = fallbackResult.getOrNull()
-                    if (fallbackUrl != null && fallbackUrl.url.isNotBlank()) {
+                    if (fallbackUrl != null && fallbackUrl.url.isBlank().not()) {
                         urlResult = fallbackResult
                         remoteSongUrl = fallbackUrl
                     }
@@ -777,7 +802,7 @@ internal class PlaybackMediaLoader(
                 throw e
             } catch (e: Throwable) {
                 if (restartIfSourceChanged(mediaId, namespace, gen)) return@launch
-                val msg = e.message ?: e.javaClass.simpleName
+                val msg = e.message ?: e::class.simpleName ?: "Playback error"
                 if (schedulePlaybackRetry(mediaId, gen, msg, requirePlatformError = false)) {
                     emit(getState().copy(isBuffering = true, error = null))
                     return@launch

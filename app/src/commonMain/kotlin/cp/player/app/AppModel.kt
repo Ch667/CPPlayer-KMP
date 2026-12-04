@@ -38,10 +38,12 @@ import cp.player.app.shortcut.ShortcutAction
 import cp.player.app.shortcut.ShortcutBinding
 import cp.player.app.shortcut.UNBOUND_SHORTCUT_MARKER
 import cp.player.app.ui.theme.AppFontFace
+import cp.player.app.ui.theme.FluidBackgroundStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -464,8 +466,10 @@ object AppModel {
      */
     private val KEY_DYNAMIC_COLOR_LEGACY = "dynamic_color"
     private val KEY_COLOR_SOURCE = "color_source"
+    private val KEY_PLAYER_COVER_SCOPE = "player_cover_scope"
     private val KEY_PURE_BLACK = "pure_black"
     private val KEY_FLUID_BACKGROUND = "fluid_background"
+    private val KEY_FLUID_BACKGROUND_STYLE = "fluid_background_style"
     private val KEY_FLUID_BACKGROUND_FPS = "fluid_background_fps"
     private val KEY_FLUID_BACKGROUND_DARK_OVERLAY = "fluid_background_dark_overlay"
     private val KEY_DESKTOP_PLAYER_VOLUME_VISIBLE = "desktop_player_volume_visible"
@@ -509,6 +513,16 @@ object AppModel {
     val colorSourceFlow: StateFlow<cp.player.app.ui.theme.ColorSource> = _colorSource.asStateFlow()
 
     /**
+     * 封面色允许出现在哪些播放器界面。与 [colorSourceFlow] 正交：全局主题仍由后者决定。
+     * 默认 FULL —— 大播放器流体背景照旧跟随封面，迷你播放器不吃封面色。
+     */
+    private val _playerCoverScope = MutableStateFlow(
+        cp.player.app.ui.theme.PlayerCoverScope.fromPreference(settings.getString(KEY_PLAYER_COVER_SCOPE)),
+    )
+    val playerCoverScopeFlow: StateFlow<cp.player.app.ui.theme.PlayerCoverScope> =
+        _playerCoverScope.asStateFlow()
+
+    /**
      * 当前封面的种子色。null = 未取到（无封面 / 取色中 / 取色失败），
      * 主题会回退到固定种子色 —— 取色失败绝不该影响可用性。
      */
@@ -517,7 +531,8 @@ object AppModel {
 
     /**
      * 当前播放曲目封面的 Apple Music 风格流体色盘（4 色，底色在末位）。
-     * 无论全局主题是否跟随封面，播放页流体背景均优先采用该色盘。
+     * 是否用于大播放器由 [playerCoverScopeFlow] 决定（默认 FULL，与历史行为一致）；
+     * 全局主题是否跟随封面是另一回事，见 [colorSourceFlow]。
      */
     private val _currentCoverFluidPalette = MutableStateFlow<List<androidx.compose.ui.graphics.Color>?>(null)
     val currentCoverFluidPalette: StateFlow<List<androidx.compose.ui.graphics.Color>?> =
@@ -572,6 +587,14 @@ object AppModel {
         _colorSource.value = source
     }
 
+    fun playerCoverScope(): cp.player.app.ui.theme.PlayerCoverScope =
+        cp.player.app.ui.theme.PlayerCoverScope.fromPreference(settings.getString(KEY_PLAYER_COVER_SCOPE))
+
+    fun setPlayerCoverScope(scope: cp.player.app.ui.theme.PlayerCoverScope) {
+        settings.putString(KEY_PLAYER_COVER_SCOPE, scope.name)
+        _playerCoverScope.value = scope
+    }
+
     fun pureBlack(): Boolean = settings.getString(KEY_PURE_BLACK)?.toBooleanStrictOrNull() ?: false
     fun setPureBlack(enabled: Boolean) {
         settings.putString(KEY_PURE_BLACK, enabled.toString())
@@ -600,6 +623,16 @@ object AppModel {
     fun setFluidBackground(enabled: Boolean) {
         settings.putString(KEY_FLUID_BACKGROUND, enabled.toString())
         _fluidBackground.value = enabled
+    }
+
+    private val _fluidBackgroundStyle = MutableStateFlow(
+        FluidBackgroundStyle.fromPreference(settings.getString(KEY_FLUID_BACKGROUND_STYLE)),
+    )
+    val fluidBackgroundStyleFlow = _fluidBackgroundStyle.asStateFlow()
+
+    fun setFluidBackgroundStyle(style: FluidBackgroundStyle) {
+        settings.putString(KEY_FLUID_BACKGROUND_STYLE, style.preference)
+        _fluidBackgroundStyle.value = style
     }
 
     private val _fluidBackgroundDarkOverlay = MutableStateFlow(
@@ -1241,6 +1274,28 @@ object AppModel {
         _showSongAlbum.value = enabled
     }
 
+    // ============ 歌曲列表左右滑动快捷操作（持久化，仅限平板 / 安卓） ============
+
+    private const val KEY_SONG_ITEM_SWIPE_ACTIONS = "song_item_swipe_actions"
+
+    private val _songItemSwipeActions = MutableStateFlow(
+        settings.getString(KEY_SONG_ITEM_SWIPE_ACTIONS)?.toBooleanStrictOrNull() ?: true
+    )
+
+    /**
+     * 歌曲列表项是否启用左右滑动快捷操作（默认开启，仅在 Android / 平板布局生效）。
+     *
+     * 向右滑动触发「下一首播放」，向左滑动触发「添加到队列」。
+     */
+    val songItemSwipeActionsFlow: StateFlow<Boolean> = _songItemSwipeActions.asStateFlow()
+
+    fun songItemSwipeActions(): Boolean = _songItemSwipeActions.value
+
+    fun setSongItemSwipeActions(enabled: Boolean) {
+        settings.putString(KEY_SONG_ITEM_SWIPE_ACTIONS, enabled.toString())
+        _songItemSwipeActions.value = enabled
+    }
+
     // ============ 底部迷你播放器歌词显示（持久化） ============
 
     private const val KEY_SHOW_MINI_PLAYER_LYRICS = "show_mini_player_lyrics"
@@ -1444,8 +1499,9 @@ object AppModel {
      * 启动封面取色（幂等）：跟随当前曲目的封面变化更新 [coverSeedFlow]。
      *
      * 成本控制四层，缺一层都会卡（「压缩不卡顿」的落点）：
-     * - **门控**：只有取色来源是 [cp.player.app.ui.theme.ColorSource.COVER] 时才解码。
-     *   默认来源是 FIXED，若不门控就是「每换一首歌白白解码 + 量化一张封面」。
+     * - **门控**：种子色只在来源是 [cp.player.app.ui.theme.ColorSource.COVER] 或
+     *   [playerCoverScopeFlow] 允许迷你播放器取色时解码；流体色盘只在后者允许大播放器时解码。
+     *   两项默认都关（来源 FIXED、范围 FULL 只开流体色盘），不门控就是「每换一首歌白白解码 + 量化一张封面」。
      * - **触发**：只在封面 URL **变化**时走一遍，并按 URL 命中
      *   [cp.player.app.ui.theme.CoverSeedCache]；同一首歌来回切不重算。
      * - **解码**：Coil 只解 [cp.player.app.ui.theme.CoverSampleSizePx]（112px）的缩略图，
@@ -1453,8 +1509,9 @@ object AppModel {
      * - **线程**：解码 + 量化全程在 [Dispatchers.Default]（[modelScope]）上，
      *   绝不占用 `backendScope`（Main / 桌面 EDT）—— 那会直接卡出帧。
      *
-     * 与 [colorSourceFlow] `combine` 而不是各自 collect：来源从 FIXED 切到 COVER 时
-     * 必须**立刻**按当前曲目补一次取色 —— 此时封面 URL 并没有变化，只监听播放状态收不到事件。
+     * 与 [colorSourceFlow] / [playerCoverScopeFlow] `combine` 而不是各自 collect：
+     * 来源从 FIXED 切到 COVER、或范围切换为允许某个播放器时，必须**立刻**按当前曲目补一次取色
+     * —— 此时封面 URL 并没有变化，只监听播放状态收不到事件。
      *
      * 同时负责**预热系统壁纸种子**（[wallpaperSeedFlow]）：那是「跟随封面但没在播放」
      * 的回退色。壁纸要读文件 + 解码（几十到几百毫秒），所以只能在这里的后台协程做，
@@ -1464,10 +1521,12 @@ object AppModel {
         if (coverColorTrackingStarted) return
         coverColorTrackingStarted = true
         modelScope.launch {
-            combine(playback.state, colorSourceFlow) { st, source ->
-                // 非 COVER 来源一律折算成 null ⇒ 不解码，并顺手清掉上一次的种子色。
-                if (source == cp.player.app.ui.theme.ColorSource.COVER) st.currentTrack?.coverUrl
-                else null
+            combine(playback.state, colorSourceFlow, playerCoverScopeFlow) { st, source, scope ->
+                // 全局主题（COVER）或迷你播放器局部配色需要种子色时才解码；
+                // 折算成 null 顺手清掉上一次的种子色，避免关掉后旧配色残留。
+                if (source == cp.player.app.ui.theme.ColorSource.COVER || scope.appliesToMini()) {
+                    st.currentTrack?.coverUrl
+                } else null
             }
                 .distinctUntilChanged()
                 // collectLatest：切歌时**取消**上一次还在跑的下载/解码。
@@ -1483,8 +1542,11 @@ object AppModel {
                 }
         }
         modelScope.launch {
-            playback.state
-                .map { it.currentTrack?.coverUrl }
+            // 大播放器色盘与全局主题来源无关，只由「播放器取色范围」决定：
+            // 默认 FULL 保持历史行为；关闭时清空色盘并跳过解码。
+            combine(playback.state, playerCoverScopeFlow) { st, scope ->
+                if (scope.appliesToFull()) st.currentTrack?.coverUrl else null
+            }
                 .distinctUntilChanged()
                 .collectLatest { url ->
                     if (url.isNullOrBlank()) {
@@ -1692,6 +1754,19 @@ object AppModel {
     // - 其它字符串 → 解析出的自定义绑定，解析失败才回落到默认。
 
     private const val KEY_SHORTCUT_PREFIX = "shortcut_"
+    private const val KEY_KEYBOARD_SHORTCUTS_ENABLED = "keyboard_shortcuts_enabled"
+
+    private val _keyboardShortcutsEnabled = MutableStateFlow(
+        settings.getString(KEY_KEYBOARD_SHORTCUTS_ENABLED)?.toBooleanStrictOrNull() ?: true,
+    )
+    val keyboardShortcutsEnabledFlow: StateFlow<Boolean> = _keyboardShortcutsEnabled.asStateFlow()
+
+    fun isKeyboardShortcutsEnabled(): Boolean = _keyboardShortcutsEnabled.value
+
+    fun setKeyboardShortcutsEnabled(enabled: Boolean) {
+        settings.putString(KEY_KEYBOARD_SHORTCUTS_ENABLED, enabled.toString())
+        _keyboardShortcutsEnabled.value = enabled
+    }
 
     /** 生效绑定（action id → 绑定；值为 null 表示该动作已解绑）。 */
     private val _shortcutBindings = MutableStateFlow(resolveShortcutBindings())
@@ -1702,10 +1777,11 @@ object AppModel {
 
     /** 某个动作当前生效的绑定；null 表示未绑定。 */
     fun shortcutBinding(action: ShortcutAction): ShortcutBinding? {
+        val fallback = action.defaultBindingFor()
         val raw = settings.getString(KEY_SHORTCUT_PREFIX + action.id)
-            ?: return action.defaultBinding
+            ?: return fallback
         if (raw == UNBOUND_SHORTCUT_MARKER) return null
-        return ShortcutBinding.parse(raw) ?: action.defaultBinding
+        return ShortcutBinding.parse(raw) ?: fallback
     }
 
     fun setShortcutBinding(action: ShortcutAction, binding: ShortcutBinding) {
@@ -2076,7 +2152,7 @@ object AppModel {
 
     /** 下载单首歌曲（解析 mediaId/title/artist/coverUrl，AUDIO 入队）并提示「已加入下载」。 */
     fun downloadTrack(track: cp.player.core.music.TrackSummary, level: String = playbackQuality()) {
-        modelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        modelScope.launch(cp.player.core.util.PlatformDispatchers.IO) {
             val task = runCatching {
                 downloads.enqueue(
                     mediaId = resolveDownloadMediaId(track.id),
@@ -2107,7 +2183,7 @@ object AppModel {
             cp.player.app.platform.sendPlatformToast("没有可下载的歌曲")
             return
         }
-        modelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        modelScope.launch(cp.player.core.util.PlatformDispatchers.IO) {
             var count = 0
             var fromCache = 0
             tracks.forEach { track ->
@@ -2143,6 +2219,8 @@ object AppModel {
         val nickname: String,
         val avatarUrl: String,
         val resourceId: String = uid.toString(),
+        val accountType: String? = null,
+        val expiresAtEpochMs: Long? = null,
     )
 
     private val _userProfile = MutableStateFlow<UserProfile?>(null)
@@ -2167,6 +2245,8 @@ object AppModel {
             resourceId = saved.uid,
             nickname = saved.nickname,
             avatarUrl = saved.avatarUrl,
+            accountType = saved.accountType,
+            expiresAtEpochMs = saved.expiresAtEpochMs,
         )
     }
 
@@ -2189,7 +2269,7 @@ object AppModel {
         if (_userProfile.value == null) {
             _userProfile.value = getCachedUserProfile()
         }
-        profileRefreshJob = modelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        profileRefreshJob = modelScope.launch(cp.player.core.util.PlatformDispatchers.IO) {
             refreshUserProfileAwait()
         }
     }
@@ -2228,6 +2308,8 @@ object AppModel {
                             resourceId = uid,
                             nickname = session.nickname.orEmpty(),
                             avatarUrl = session.avatarUrl.orEmpty(),
+                            accountType = session.accountType,
+                            expiresAtEpochMs = session.expiresAtEpochMs,
                         )
                     }
                 is BackendResult.Error -> {
@@ -2247,6 +2329,15 @@ object AppModel {
             cookieStorage.revision(provider.id, "default") != credentialRevision) return null
         if (accountCheck == LoginSessionCheck.LoggedOut) {
             cp.player.app.auth.AccountStore.setActive(provider.id, null)
+        } else if (accountCheck == LoginSessionCheck.LoggedIn && profile != null) {
+            cp.player.app.auth.AccountStore.updateCachedProfile(
+                providerId = provider.id,
+                uid = profile.resourceId,
+                nickname = profile.nickname,
+                avatarUrl = profile.avatarUrl,
+                accountType = profile.accountType,
+                expiresAtEpochMs = profile.expiresAtEpochMs,
+            )
         }
         val finalProfile = when (accountCheck) {
             LoginSessionCheck.NetworkError -> _userProfile.value ?: getCachedUserProfile()
@@ -2307,7 +2398,7 @@ object AppModel {
             socialAvailability(SocialFeature.Inbox) != SocialAvailability.Available
         ) return
         unreadRefreshJob = modelScope.launch {
-            val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val count = kotlinx.coroutines.withContext(cp.player.core.util.PlatformDispatchers.IO) {
                 runCatching { socialRepository.getUnreadCount() }.getOrDefault(0)
             }
             if (activeProvider() === provider && sourceGeneration.value == generation &&
@@ -2657,7 +2748,7 @@ object AppModel {
     fun startRecentTracksEnrich() {
         if (recentEnrichStarted) return
         recentEnrichStarted = true
-        modelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        modelScope.launch(cp.player.core.util.PlatformDispatchers.IO) {
             runCatching {
                 val current = _recentTracks.value
                 if (current.isEmpty()) return@runCatching
@@ -2802,7 +2893,7 @@ object AppModel {
     fun startListeningRecorder() {
         if (listeningRecorderStarted) return
         listeningRecorderStarted = true
-        modelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        modelScope.launch(cp.player.core.util.PlatformDispatchers.IO) {
             // 先把历史读进内存，让习惯页首帧就有数（否则要先播一首才看得到东西）。
             runCatching { insightsStore.loadAll() }
                 .onSuccess { _listeningRecords.value = it.records }
@@ -3283,7 +3374,7 @@ object AppModel {
         _handoffState.value = HandoffState.Starting(deviceName)
         modelScope.launch(kotlinx.coroutines.Dispatchers.Main) {
             try {
-                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val result = kotlinx.coroutines.withContext(cp.player.core.util.PlatformDispatchers.IO) {
                     cp.player.core.sync.SyncTransport.handoff(
                         address,
                         cp.player.core.sync.HandoffRequest(
@@ -3372,7 +3463,7 @@ object AppModel {
         // 没有发现层就拿不到对端 IP —— 同步依赖它，这里顺手确保它在跑。
         startDeviceDiscovery()
         if (syncLoopJob == null) {
-            syncLoopJob = modelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            syncLoopJob = modelScope.launch(cp.player.core.util.PlatformDispatchers.IO) {
                 // 先立刻交换一次：这就是「启动时自动尝试同步」。
                 syncWithOnlinePeers()
                 while (true) {
@@ -3393,7 +3484,7 @@ object AppModel {
 
     /** 与当前所有在线设备各交换一次（双向：先拉并合并，再把并集推回去）。 */
     fun syncNow() {
-        modelScope.launch(kotlinx.coroutines.Dispatchers.IO) { syncWithOnlinePeers() }
+        modelScope.launch(cp.player.core.util.PlatformDispatchers.IO) { syncWithOnlinePeers() }
     }
 
     private suspend fun syncWithOnlinePeers() {

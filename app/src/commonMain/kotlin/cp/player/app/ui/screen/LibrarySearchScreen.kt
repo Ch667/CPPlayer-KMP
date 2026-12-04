@@ -58,6 +58,7 @@ import cp.player.app.ui.component.RenamePlaylistDialog
 import cp.player.app.ui.component.SectionHeader
 import cp.player.app.ui.component.SongDetailInfoDialog
 import cp.player.app.ui.component.SongItem
+import cp.player.app.ui.component.rememberTrackMenuActions
 import cp.player.app.ui.component.SongOptionsSheet
 import cp.player.app.ui.component.songShareText
 import cp.player.app.ui.component.StateSurface
@@ -241,7 +242,11 @@ private fun LibrarySearchContent(
                                         isFavorite = true,
                                         onPlay = { library.play(playlist) },
                                         onAddToQueue = { library.play(playlist, addOnly = true) },
-                                        onDownload = { library.download(playlist) },
+                                        onDownload = {
+                                            confirm.requestDownloadAll(s, playlist.name, playlist.trackCount) {
+                                                library.download(playlist)
+                                            }
+                                        },
                                         onShare = {
                                             shareText(playlistShareText(playlist.resourceId, playlist.name))
                                         },
@@ -382,7 +387,11 @@ private fun LibrarySearchContent(
             onPlay = { library.play(playlist) },
             onAddToQueue = { library.play(playlist, addOnly = true) },
             onRefresh = { library.refresh() },
-            onDownload = { library.download(playlist) },
+            onDownload = {
+                confirm.requestDownloadAll(s, playlist.name, playlist.trackCount) {
+                    library.download(playlist)
+                }
+            },
             onShare = { shareText(playlistShareText(playlist.resourceId, playlist.name)) },
             onDelete = if (owner) {
                 { selectedPlaylist = null; requestDelete() }
@@ -573,18 +582,20 @@ private fun PlaylistTrackRow(
 ) {
     val scope = rememberCoroutineScope()
     val track = hit.track
-    val mediaIds = allTracks.map { AppModel.toMediaId(it.id) }
+    val mediaIds = allTracks.map { "${AppModel.activeProviderId()}://song/${it.id}" }
+    val play: () -> Unit = {
+        CoverFlight.play(track.id, track.coverUrl)
+        scope.launch { AppModel.playback.playQueue(mediaIds, startIndex = index) }
+    }
     SongItem(
         track = track,
+        actions = rememberTrackMenuActions(track, onPlay = play),
         index = index,
         total = total,
         supportingText = listOfNotNull(hit.playlist.name, track.artist)
             .filter { it.isNotBlank() }
             .joinToString(" · "),
-        onClick = {
-            CoverFlight.play(track.id, track.coverUrl)
-            scope.launch { AppModel.playback.playQueue(mediaIds, startIndex = index) }
-        },
+        onClick = play,
     )
 }
 

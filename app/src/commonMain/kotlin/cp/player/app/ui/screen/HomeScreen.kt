@@ -129,9 +129,8 @@ import cp.player.app.ui.component.ScrollColumn
 import cp.player.app.ui.component.SectionHeader
 import cp.player.app.ui.component.CpContextMenuItem
 import cp.player.app.ui.component.SongItem
-import cp.player.app.ui.component.SongMenuActions
 import cp.player.app.ui.component.SongOptionsSheet
-import cp.player.app.ui.component.songContextMenuItems
+import cp.player.app.ui.component.rememberTrackMenuActions
 import cp.player.app.ui.component.songShareText
 import cp.player.app.platform.shareText
 import cp.player.app.ui.component.StateSurface
@@ -1326,11 +1325,9 @@ internal fun MobileHomeLayout(
                                 total = songs.size,
                                 onClick = { actions.onNewSongPlay(songs, index) },
                                 onOptionsClick = { actions.onTrackOptions(track) },
-                                contextMenu = songContextMenuItems(
-                                    SongMenuActions(
-                                        onPlay = { actions.onNewSongPlay(songs, index) },
-                                        onShare = { shareText(songShareText(track)) },
-                                    )
+                                actions = rememberTrackMenuActions(
+                                    track = track,
+                                    onPlay = { actions.onNewSongPlay(songs, index) },
                                 ),
                             )
                         }
@@ -1423,7 +1420,7 @@ internal fun BannerCarousel(
             var loaded by remember(banner.imageUrl) { mutableStateOf(false) }
             Surface(
                 onClick = { onClick(banner) },
-                modifier = Modifier.fillMaxSize().cpBounceClickable { onClick(banner) },
+                modifier = Modifier.fillMaxSize().cpBounceClickable(shape = MaterialTheme.shapes.extraLarge) { onClick(banner) },
                 shape = MaterialTheme.shapes.extraLarge,
                 color = cpCardSurface(),
             ) {
@@ -1714,7 +1711,7 @@ private fun HeroNowPlaying(
                 CpText(
                     track.artist,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
                     maxLines = 1,
                 )
             }
@@ -1751,12 +1748,12 @@ private fun HeroNowPlaying(
             CpText(
                 formatTimeMs(positionMs),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
             )
             CpText(
                 if (durationMs > 0L) formatTimeMs(durationMs) else "--:--",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
             )
         }
     }
@@ -1887,7 +1884,7 @@ private fun HeroQuickTile(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.cpBounceClickable(onClick = onClick),
+        modifier = modifier.cpBounceClickable(shape = MaterialTheme.shapes.largeIncreased, onClick = onClick),
         shape = MaterialTheme.shapes.largeIncreased,
         color = cpCardSurface(),
     ) {
@@ -2199,7 +2196,7 @@ private fun CoverTile(
     val overImage = !coverUrl.isNullOrBlank()
     val flightModifier = if (flightKey != null) Modifier.coverFlightSource(flightKey, corner) else Modifier
     Column(
-        modifier = modifier.fillMaxWidth().cpBounceClickable(onClick = onClick),
+        modifier = modifier.fillMaxWidth().cpBounceClickable(shape = RoundedCornerShape(corner), onClick = onClick),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).then(flightModifier)) {
             // 统一占位块永远铺在最底层。封面 URL 有值但图还没到 / 已经挂了时，
@@ -2289,7 +2286,7 @@ private fun RankingRow(
 
     Surface(
         onClick = handleRankingClick,
-        modifier = Modifier.fillMaxWidth().cpBounceClickable(onClick = handleRankingClick),
+        modifier = Modifier.fillMaxWidth().cpBounceClickable(shape = MaterialTheme.shapes.large, onClick = handleRankingClick),
         shape = MaterialTheme.shapes.large,
         color = containerColor,
     ) {
@@ -2494,11 +2491,9 @@ private fun NewSongGrid(
                         total = songs.size,
                         onClick = { onPlay(songs, originalIndex) },
                         onOptionsClick = { onOptions(track) },
-                        contextMenu = songContextMenuItems(
-                            SongMenuActions(
-                                onPlay = { onPlay(songs, originalIndex) },
-                                onShare = { shareText(songShareText(track)) },
-                            )
+                        actions = rememberTrackMenuActions(
+                            track = track,
+                            onPlay = { onPlay(songs, originalIndex) },
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -2669,7 +2664,7 @@ private fun RecentPlayPill(
         modifier = modifier
             .width(218.dp)
             .height(52.dp)
-            .cpBounceClickable(onClick = onClick),
+            .cpBounceClickable(shape = shape, onClick = onClick),
         shape = shape,
         color = animatedContainer,
     ) {
@@ -2841,7 +2836,7 @@ private fun DailyMixCard(
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier
                                 .height(38.dp)
-                                .cpBounceClickable(onClick = onOpenPlaylist),
+                                .cpBounceClickable(shape = CircleShape, onClick = onOpenPlaylist),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -2947,7 +2942,7 @@ private fun CompactTrackCard(
     }
 
     Surface(
-        modifier = modifier.cpBounceClickable(onClick = onClick),
+        modifier = modifier.cpBounceClickable(shape = MaterialTheme.shapes.large, onClick = onClick),
         color = containerColor,
         shape = MaterialTheme.shapes.large,
     ) {
