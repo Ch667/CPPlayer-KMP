@@ -56,7 +56,7 @@ class CpContextMenuRightClickTest {
                 SongItem(
                     track = TrackSummary("123", "FM 曲目", "歌手", null, null, 180_000L),
                     onClick = { activated = true },
-                    contextMenu = listOf(CpContextMenuItem("不感兴趣", onClick = { activated = true })),
+                    actions = SongMenuActions(onDislike = { activated = true }),
                 )
             }
         }

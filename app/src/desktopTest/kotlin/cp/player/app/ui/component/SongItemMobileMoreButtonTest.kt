@@ -37,9 +37,7 @@ class SongItemMobileMoreButtonTest {
         durationMs = 210_000,
     )
 
-    private val sampleMenu = listOf(
-        CpContextMenuItem(label = "播放", icon = Icons.Filled.PlayArrow, onClick = {}),
-    )
+    private val sampleActions = SongMenuActions(onPlay = {})
 
     private fun renderSongItem(
         isDesktop: Boolean,
@@ -58,7 +56,7 @@ class SongItemMobileMoreButtonTest {
                             track = sampleTrack,
                             onClick = {},
                             onOptionsClick = onOptionsClick,
-                            contextMenu = if (hasMenu) sampleMenu else null,
+                            actions = if (hasMenu) sampleActions else null,
                         )
                     }
                 }

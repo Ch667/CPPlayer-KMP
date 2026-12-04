@@ -77,9 +77,7 @@ class TrackListShellLayoutTest {
                     index = index,
                     total = items.size,
                     isCurrentlyPlaying = index == 2,
-                    contextMenu = songContextMenuItems(
-                        SongMenuActions(onPlay = {}, isFavorite = false, onToggleFavorite = {})
-                    ),
+                    actions = SongMenuActions(onPlay = {}, isFavorite = false, onToggleFavorite = {}),
                     onClick = {},
                     onOptionsClick = {},
                 )

@@ -117,7 +117,7 @@ class InsightsReportPreviewTest {
                             }
                         },
                         playableOf = { !it.id.startsWith("qq://") },
-                        contextMenu = { emptyList() },
+                        songActions = { cp.player.app.ui.component.SongMenuActions(onPlay = {}) },
                     )
                 }
             }
@@ -165,7 +165,7 @@ class InsightsReportPreviewTest {
                             if (track.id.startsWith("qq://")) "QQ 音乐" else "网易云音乐"
                         },
                         playableOf = { !it.id.startsWith("qq://") },
-                        contextMenu = { emptyList() },
+                        songActions = { cp.player.app.ui.component.SongMenuActions(onPlay = {}) },
                     )
                 }
             }

@@ -40,12 +40,12 @@ class UserProfileSongOptionsWiringTest {
         found.readText()
     }
 
-    /** 取出「热门歌曲 SongItem」那一段（从驱动它那行的 `onClick` 到 `contextMenu` 之前）。 */
+    /** 取出「热门歌曲 SongItem」那一段（从驱动它那行的 `onClick` 到 `actions` 之前）。 */
     private fun songRowBlock(): String {
         val start = source.indexOf("isCurrentlyPlaying = track.id == currentTrackId")
         assertTrue(start >= 0, "找不到热门歌曲行（isCurrentlyPlaying = track.id == currentTrackId）")
-        val end = source.indexOf("contextMenu = songContextMenuItems(", start)
-        assertTrue(end > start, "热门歌曲行里找不到 contextMenu 调用")
+        val end = source.indexOf("actions = SongMenuActions(", start)
+        assertTrue(end > start, "热门歌曲行里找不到 actions 调用")
         return source.substring(start, end)
     }
 
