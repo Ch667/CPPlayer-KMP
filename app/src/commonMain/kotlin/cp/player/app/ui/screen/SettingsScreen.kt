@@ -21,7 +21,10 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import cp.player.app.platform.isAndroidPlatform
 import cp.player.app.ui.navigation.RoutePage
 import cp.player.app.i18n.cpStrings
 import cp.player.app.presentation.navigation.AppRoute
@@ -103,7 +106,27 @@ private fun SettingsScreenContent(embedded: Boolean = false) {
     // ⚠️ 必须传显式方向：`requestFocus()` 无参等价于 `FocusDirection.Enter`，
     // 对**容器**焦点目标而言会把焦点再移进它的第一个可聚焦子节点 —— 也就是顶部搜索框！
     // `FocusDirection.Next` 才是只聚焦锚点本身。
-    LaunchedEffect(Unit) { runCatching { pageFocus.requestFocus(FocusDirection.Next) } }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        runCatching { pageFocus.requestFocus(FocusDirection.Next) }
+        // 安卓端系统会在进页时把初始焦点交给页内第一个可聚焦节点（顶部搜索框），
+        // 输入法随之弹出。锚点只保证「之后」焦点不在搜索框上，挡不住这一瞬间：
+        // 必须再显式清一次焦点并收起输入法，否则进设置页仍会闪一下键盘。
+        // 桌面端没有软键盘，也不存在这种自动聚焦，保持原样。
+        if (isAndroidPlatform()) {
+            runCatching { focusManager.clearFocus() }
+            runCatching { keyboardController?.hide() }
+            // 首帧里搜索框可能还没测量完，系统随后才把焦点派给它 —— 再补两次收口，
+            // 覆盖「挂载 → 首次布局 → 窗口获得焦点」这三拍（对齐 MainScreen 里同名问题的处理）。
+            kotlinx.coroutines.delay(120)
+            runCatching { focusManager.clearFocus() }
+            runCatching { keyboardController?.hide() }
+            kotlinx.coroutines.delay(240)
+            runCatching { focusManager.clearFocus() }
+            runCatching { keyboardController?.hide() }
+        }
+    }
 
     val searchResults = remember(searchQuery, entries, strings, isTablet, hasHardwareKeyboard) {
         val q = searchQuery.trim().lowercase()

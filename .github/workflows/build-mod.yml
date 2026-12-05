@@ -58,11 +58,11 @@ jobs:
           KEY_PASSWORD: cpplayer2026
         run: |
           chmod +x gradlew
-          ./gradlew :app-android:assembleRelease -Papp.versionName=1.17.0-mod -Papp.versionCode=1017001 \
+          ./gradlew :app-android:assembleRelease -Papp.versionName=1.17.0-mod-b2 -Papp.versionCode=1017002 \
             -x lintVitalAnalyzeRelease -x lintVitalRelease -x reportReleaseComposeMappingErrors --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: CPPlayer-1.17.0-mod
+          name: CPPlayer-1.17.0-mod-b2
           path: |
             app-android/build/outputs/apk/release/*.apk
             app-android/build/outputs/mapping/release/mapping.txt
