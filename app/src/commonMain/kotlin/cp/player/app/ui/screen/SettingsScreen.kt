@@ -3,6 +3,7 @@ package cp.player.app.ui.screen
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -198,6 +199,7 @@ private fun SettingsScreenContent(embedded: Boolean = false) {
                             ),
                             verticalArrangement = Arrangement.spacedBy(CpSpacing.formSectionGap),
                         ) {
+                            SettingsFocusAnchor(pageFocus)
                             SettingsSearchBar(
                                 query = searchQuery,
                                 onQueryChange = { searchQuery = it },
@@ -230,6 +232,7 @@ private fun SettingsScreenContent(embedded: Boolean = false) {
                     }
                 } else {
                     val list: @Composable () -> Unit = {
+                        SettingsFocusAnchor(pageFocus)
                         SettingsSearchBar(
                             query = searchQuery,
                             onQueryChange = { searchQuery = it },
@@ -486,4 +489,21 @@ private fun SettingsAccent.content(): Color = when (this) {
     SettingsAccent.PRIMARY -> MaterialTheme.colorScheme.onPrimaryFixed
     SettingsAccent.SECONDARY -> MaterialTheme.colorScheme.onSecondaryFixed
     SettingsAccent.TERTIARY -> MaterialTheme.colorScheme.onTertiaryFixed
+}
+
+/**
+ * 不绘制、不可点击、无焦点指示的「页面锚点」焦点目标。
+ *
+ * 放在列表内容**最前**（搜索框之前），让 Android 进入页面时把初始焦点交给它，
+ * 而不是交给搜索框 —— 否则输入法会在进页瞬间弹出、再被收起，用户能看到一次跳动。
+ * 尺寸 0dp：不占布局、不产生命中区域。
+ */
+@Composable
+private fun SettingsFocusAnchor(focus: FocusRequester) {
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .size(0.dp)
+            .focusRequester(focus)
+            .focusable(),
+    )
 }
