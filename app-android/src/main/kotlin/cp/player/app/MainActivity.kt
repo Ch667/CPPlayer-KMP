@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
             releaseChannel = BuildConfig.RELEASE_CHANNEL,
         )
         AppModel.markInitialized()
+        cp.player.app.remote.GarminBridge.install(applicationContext)
         // 让媒体会话服务随应用启动而创建，通知栏/锁屏/耳机控制才有宿主。
         // ⚠️ 这里必须用 startService 而不是 startForegroundService：
         // media3（1.4.1）的 MediaSessionService 只在「有播放任务」时才调 startForeground()

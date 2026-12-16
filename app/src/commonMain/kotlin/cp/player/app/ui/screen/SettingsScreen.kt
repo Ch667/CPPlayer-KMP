@@ -464,6 +464,16 @@ internal fun SettingsGroupedList(
     onSelect: (SettingsEntry) -> Unit,
 ) {
     val strings = cpStrings()
+    val garmin = cp.player.app.remote.GarminSettings
+    if (garmin.available.value) {
+        SettingsSection("Garmin Connect") {
+            cp.player.app.ui.component.SettingsSwitchItem(
+                title = "手表遥控", checked = garmin.enabled.value,
+                onCheckedChange = garmin::setEnabled, index = 0, total = 1,
+                subtitle = garmin.status.value,
+            )
+        }
+    }
     SettingsGroup.entries.forEach { group ->
         val groupEntries = entries.filter { it.group == group }
         if (groupEntries.isEmpty()) return@forEach
