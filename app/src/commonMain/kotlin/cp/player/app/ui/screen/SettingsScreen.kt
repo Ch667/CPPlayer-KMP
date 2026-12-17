@@ -464,27 +464,7 @@ internal fun SettingsGroupedList(
     onSelect: (SettingsEntry) -> Unit,
 ) {
     val strings = cpStrings()
-    val garmin = cp.player.app.remote.GarminSettings
-    val garminAvailable = garmin.available
-    val garminEnabled = garmin.enabled
-    val garminStatus = garmin.status
-    if (garminAvailable) {
-        if (garmin.diagnostic.isNotEmpty()) {
-            SettingsSection("上次闪退 · 仅保存在本机") {
-                androidx.compose.material3.Text(garmin.diagnostic, style = MaterialTheme.typography.bodySmall)
-                androidx.compose.material3.TextButton(onClick = garmin.clearDiagnostic) {
-                    androidx.compose.material3.Text("清除记录")
-                }
-            }
-        }
-        SettingsSection("Garmin Connect · 测试版 4") {
-            cp.player.app.ui.component.SettingsSwitchItem(
-                title = "手表遥控", checked = garminEnabled,
-                onCheckedChange = garmin::setEnabled, index = 0, total = 1,
-                subtitle = garminStatus,
-            )
-        }
-    }
+    if (cp.player.app.remote.GarminSettings.available) WatchRemoteEntry()
     SettingsGroup.entries.forEach { group ->
         val groupEntries = entries.filter { it.group == group }
         if (groupEntries.isEmpty()) return@forEach

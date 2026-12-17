@@ -62,7 +62,7 @@ android {
         applicationId = "cp.player.garmin"
         minSdk = 24
         targetSdk = 35
-        versionCode = appVersionCode + 2
+        versionCode = appVersionCode + 3
         versionName = appVersionName
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         buildConfigField("String", "RELEASE_CHANNEL", "\"$appReleaseChannel\"")
