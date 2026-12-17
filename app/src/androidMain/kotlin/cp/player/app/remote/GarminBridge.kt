@@ -87,9 +87,6 @@ object GarminBridge {
         if (!deviceListeners.add(device.deviceIdentifier)) return
         iq.registerForDeviceEvents(device) { changed, status ->
             if (changed?.deviceIdentifier == device.deviceIdentifier) scope.launch {
-                if (status == IQDevice.IQDeviceStatus.CONNECTED) {
-                    runCatching { registerDevice(iq, device, scope, handler, failure) }
-                }
                 ui.status = if (status == IQDevice.IQDeviceStatus.CONNECTED) "手表已连接" else "等待手表重新连接"
             }
         }
