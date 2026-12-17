@@ -16,9 +16,22 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :app-android:assembleRelease --no-daemon
+      - name: Build Release APK
+        id: build
+        continue-on-error: true
+        run: ./gradlew :app-android:assembleRelease --no-daemon --stacktrace --info 2>&1 | tee "$RUNNER_TEMP/garmin-build.log"
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Garmin-build-diagnostics
+          path: ${{ runner.temp }}/garmin-build.log
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outcome == 'success'
         with:
           name: Garmin-unsigned
           path: app-android/build/outputs/apk/release/*unsigned.apk
           if-no-files-found: error
+      - name: Fail if release build failed
+        if: steps.build.outcome != 'success'
+        run: exit 1
