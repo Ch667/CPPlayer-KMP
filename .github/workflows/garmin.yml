@@ -18,6 +18,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build Release APK
         id: build
+        shell: bash
         continue-on-error: true
         run: ./gradlew :app-android:assembleRelease --no-daemon --stacktrace --info 2>&1 | tee "$RUNNER_TEMP/garmin-build.log"
       - uses: actions/upload-artifact@v4
@@ -32,6 +33,12 @@ jobs:
           name: Garmin-unsigned
           path: app-android/build/outputs/apk/release/*unsigned.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outcome == 'success'
+        with:
+          name: Garmin-mapping
+          path: app-android/build/outputs/mapping/release/mapping.txt
+          retention-days: 7
       - name: Fail if release build failed
         if: steps.build.outcome != 'success'
         run: exit 1

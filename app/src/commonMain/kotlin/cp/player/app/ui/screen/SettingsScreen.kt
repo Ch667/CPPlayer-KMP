@@ -469,7 +469,15 @@ internal fun SettingsGroupedList(
     val garminEnabled = garmin.enabled
     val garminStatus = garmin.status
     if (garminAvailable) {
-        SettingsSection("Garmin Connect") {
+        if (garmin.diagnostic.isNotEmpty()) {
+            SettingsSection("上次闪退 · 仅保存在本机") {
+                androidx.compose.material3.Text(garmin.diagnostic, style = MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.TextButton(onClick = garmin.clearDiagnostic) {
+                    androidx.compose.material3.Text("清除记录")
+                }
+            }
+        }
+        SettingsSection("Garmin Connect · 测试版 3") {
             cp.player.app.ui.component.SettingsSwitchItem(
                 title = "手表遥控", checked = garminEnabled,
                 onCheckedChange = garmin::setEnabled, index = 0, total = 1,

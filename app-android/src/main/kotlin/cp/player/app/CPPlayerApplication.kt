@@ -25,8 +25,22 @@ class CPPlayerApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        cp.player.app.remote.GarminBridge.install(this)
         AppMonitoring.init(this)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        if (previous != null) {
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                try {
+                    val summary = generateSequence(error) { it.cause }.take(4).joinToString("\n") { cause ->
+                        cause.javaClass.name + "\n" + cause.stackTrace.take(5).joinToString("\n") {
+                            "${it.className}.${it.methodName}:${it.lineNumber}"
+                        }
+                    }
+                    getSharedPreferences("garmin_crash", MODE_PRIVATE).edit().putString("last", summary).commit()
+                } finally {
+                    previous.uncaughtException(thread, error)
+                }
+            }
+        }
         // 隐藏 API 豁免是**进程级、非永久**的，必须在主进程入口装一次
         // （ROM 更新 / 进程重建 / Shizuku binder 重建都会让它失效；防火墙调用前还会再装一次）。
         // 未使用超级岛的用户不受影响：这里只放宽本进程的反射策略，不触发任何 IPC。
@@ -43,6 +57,9 @@ class CPPlayerApplication : Application() {
         // 3. Provider 与后端曲库异步预热（避免主线程 Application.onCreate 阻塞，MainActivity 启动时安全衔接）
         Thread {
             backend
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                cp.player.app.remote.GarminBridge.install(this@CPPlayerApplication)
+            }
         }.apply {
             isDaemon = true
             name = "Backend-Prewarm"

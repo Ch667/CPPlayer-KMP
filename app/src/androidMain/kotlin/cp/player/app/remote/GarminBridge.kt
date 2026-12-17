@@ -10,14 +10,17 @@ object GarminBridge {
     private const val APP = "647811c2fef742b7b68317b08149a7e8"
     private var session: CoroutineScope? = null
     private var sdk: ConnectIQ? = null
-    private var context: Context? = null
+
     private var commands: GarminCommands? = null
     private val ui = GarminSettings
-    private val deviceListeners = mutableSetOf<Long>()
+
 
     fun install(context: Context) {
-        this.context = context.applicationContext
+        if (ui.available) return
         val app = context.applicationContext
+        val crash = app.getSharedPreferences("garmin_crash", Context.MODE_PRIVATE)
+        ui.diagnostic = crash.getString("last", null).orEmpty()
+        ui.clearDiagnostic = { crash.edit().clear().apply(); ui.diagnostic = "" }
         val prefs = app.getSharedPreferences("garmin", Context.MODE_PRIVATE)
         ui.available = true
         ui.change = { enabled ->
@@ -26,7 +29,7 @@ object GarminBridge {
             session?.cancel()
             session = null
             commands = null
-            deviceListeners.clear()
+            runCatching { sdk?.unregisterAllForEvents() }
             runCatching { sdk?.shutdown(app) }
             sdk = null
             ui.status = "通过 Garmin Connect 控制手机播放"
@@ -58,7 +61,7 @@ object GarminBridge {
                             ui.status = "Garmin Connect 已断开，正在等待重连"
                             scope.launch {
                                 delay(2000)
-                                if (session === scope && ui.enabled) runCatching { iq.initialize(context, false, listener) }
+                                if (session === scope && ui.enabled) runCatching { iq.initialize(context, false, listener) }.onFailure { ui.status = failure }
                             }
                         }
                     }
@@ -84,35 +87,41 @@ object GarminBridge {
     }
 
     private fun registerDevice(iq: ConnectIQ, device: IQDevice, scope: CoroutineScope, handler: GarminCommands, failure: String) {
-        if (!deviceListeners.add(device.deviceIdentifier)) return
+
         iq.registerForDeviceEvents(device) { changed, status ->
             if (changed?.deviceIdentifier == device.deviceIdentifier) scope.launch {
                 ui.status = if (status == IQDevice.IQDeviceStatus.CONNECTED) "手表已连接" else "等待手表重新连接"
             }
         }
-        iq.registerForAppEvents(device, IQApp(APP), object : ConnectIQ.IQApplicationEventListener {
-            override fun onMessageReceived(sender: IQDevice, app: IQApp, messages: List<Any>, result: ConnectIQ.IQMessageStatus) {
-                if (session !== scope || !ui.enabled || result != ConnectIQ.IQMessageStatus.SUCCESS ||
-                    sender.deviceIdentifier != device.deviceIdentifier ||
-                    app.applicationId.replace("-", "").equals(APP, true).not()) return
-                for (data in messages) {
-                    val packet = data as? Map<*, *> ?: continue
-                    val seq = (packet["seq"] as? Number)?.toInt() ?: continue
-                    val cmd = packet["cmd"] as? String ?: continue
-                    val page = (packet["page"] as? Number)?.toInt() ?: 0
-                    val key = packet["key"] as? String ?: ""
-                    scope.launch {
+        iq.registerForAppEvents(device, IQApp(APP)) { sender, app, messages, result ->
+            if (result != ConnectIQ.IQMessageStatus.SUCCESS || sender?.deviceIdentifier != device.deviceIdentifier ||
+                app?.applicationId?.replace("-", "")?.equals(APP, true) != true) return@registerForAppEvents
+            for (data in messages.orEmpty()) {
+                val packet = data as? Map<*, *> ?: continue
+                val seq = (packet["seq"] as? Number)?.toInt() ?: continue
+                val cmd = packet["cmd"] as? String ?: continue
+                val page = (packet["page"] as? Number)?.toInt() ?: 0
+                val key = packet["key"] as? String ?: ""
+                scope.launch {
+                    if (session !== scope || !ui.enabled) return@launch
+                    ui.status = "收到手表指令：$cmd"
+                    try {
                         val reply = withTimeoutOrNull(12000L) { handler.handle(cmd, page, key) }
                             ?: mapOf("error" to "timeout")
                         ensureActive()
-                        runCatching {
-                            iq.sendMessage(device, IQApp(APP), HashMap(reply + ("seq" to seq))) { _, _, status ->
-                                if (session === scope) ui.status = if (status == ConnectIQ.IQMessageStatus.SUCCESS) "已与手表通信" else failure
+                        iq.sendMessage(device, IQApp(APP), HashMap(reply + ("seq" to seq))) { _, _, status ->
+                            scope.launch {
+                                ui.status = if (status != ConnectIQ.IQMessageStatus.SUCCESS) "回复失败：$status"
+                                    else if (reply.containsKey("error")) "指令失败：${reply["error"]}" else "已回复手表：$cmd"
                             }
-                        }.onFailure { ui.status = failure }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ui.status = "遥控失败：${e.javaClass.simpleName}"
                     }
                 }
             }
-        })
+        }
     }
 }
