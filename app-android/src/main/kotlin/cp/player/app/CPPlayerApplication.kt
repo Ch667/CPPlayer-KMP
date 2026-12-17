@@ -25,6 +25,7 @@ class CPPlayerApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        cp.player.app.remote.GarminBridge.install(this)
         AppMonitoring.init(this)
         // 隐藏 API 豁免是**进程级、非永久**的，必须在主进程入口装一次
         // （ROM 更新 / 进程重建 / Shizuku binder 重建都会让它失效；防火墙调用前还会再装一次）。

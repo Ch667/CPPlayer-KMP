@@ -465,12 +465,15 @@ internal fun SettingsGroupedList(
 ) {
     val strings = cpStrings()
     val garmin = cp.player.app.remote.GarminSettings
-    if (garmin.available.value) {
+    val garminAvailable = garmin.available
+    val garminEnabled = garmin.enabled
+    val garminStatus = garmin.status
+    if (garminAvailable) {
         SettingsSection("Garmin Connect") {
             cp.player.app.ui.component.SettingsSwitchItem(
-                title = "手表遥控", checked = garmin.enabled.value,
+                title = "手表遥控", checked = garminEnabled,
                 onCheckedChange = garmin::setEnabled, index = 0, total = 1,
-                subtitle = garmin.status.value,
+                subtitle = garminStatus,
             )
         }
     }
