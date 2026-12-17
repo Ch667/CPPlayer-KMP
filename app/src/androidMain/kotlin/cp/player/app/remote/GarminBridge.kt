@@ -91,9 +91,6 @@ object GarminBridge {
             }
         }
         iq.registerForAppEvents(device, IQApp(APP), object : ConnectIQ.IQApplicationEventListener {
-            override fun onSdkReady() = Unit
-            override fun onInitializeError(status: ConnectIQ.IQSdkErrorStatus) = Unit
-            override fun onSdkShutDown() = Unit
             override fun onMessageReceived(sender: IQDevice, app: IQApp, messages: List<Any>, result: ConnectIQ.IQMessageStatus) {
                 if (session !== scope || !ui.enabled || result != ConnectIQ.IQMessageStatus.SUCCESS ||
                     sender.deviceIdentifier != device.deviceIdentifier ||
