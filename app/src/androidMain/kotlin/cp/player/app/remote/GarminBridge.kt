@@ -18,9 +18,6 @@ object GarminBridge {
     fun install(context: Context) {
         if (ui.available) return
         val app = context.applicationContext
-        val crash = app.getSharedPreferences("garmin_crash", Context.MODE_PRIVATE)
-        ui.diagnostic = crash.getString("last", null).orEmpty()
-        ui.clearDiagnostic = { crash.edit().clear().apply(); ui.diagnostic = "" }
         val prefs = app.getSharedPreferences("garmin", Context.MODE_PRIVATE)
         ui.available = true
         ui.change = { enabled ->
@@ -104,7 +101,7 @@ object GarminBridge {
                 val key = packet["key"] as? String ?: ""
                 scope.launch {
                     if (session !== scope || !ui.enabled) return@launch
-                    ui.status = "收到手表指令：$cmd"
+                    ui.status = "正在处理手表指令"
                     try {
                         val reply = withTimeoutOrNull(12000L) { handler.handle(cmd, page, key) }
                             ?: mapOf("error" to "timeout")
@@ -112,7 +109,7 @@ object GarminBridge {
                         iq.sendMessage(device, IQApp(APP), HashMap(reply + ("seq" to seq))) { _, _, status ->
                             scope.launch {
                                 ui.status = if (status != ConnectIQ.IQMessageStatus.SUCCESS) "回复失败：$status"
-                                    else if (reply.containsKey("error")) "指令失败：${reply["error"]}" else "已回复手表：$cmd"
+                                    else if (reply.containsKey("error")) "操作未完成，请在手表上重试" else "已与手表通信"
                             }
                         }
                     } catch (e: CancellationException) {

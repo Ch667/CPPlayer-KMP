@@ -5,10 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 object GarminSettings {
-    var diagnostic by mutableStateOf("")
-        internal set
-    var clearDiagnostic: () -> Unit = {}
-        internal set
     var available by mutableStateOf(false)
         internal set
     var enabled by mutableStateOf(false)

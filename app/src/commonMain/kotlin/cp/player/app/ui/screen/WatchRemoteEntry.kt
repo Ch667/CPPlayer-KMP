@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
@@ -37,7 +38,7 @@ private fun WatchBadge() {
 @Composable
 internal fun WatchRemoteEntry() {
     val state = GarminSettings
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     SettingsSection("设备与连接") {
         Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -73,15 +74,7 @@ internal fun WatchRemoteEntry() {
                         }
                     }
                 }
-                Text("在手表上打开 Spotify Remote，长按 UP，选择「音乐来源」切换到 CPPlayer。", Modifier.padding(vertical = 14.dp), color = colors.onSurfaceVariant)
-                if (state.diagnostic.isNotEmpty()) {
-                    var show by remember { mutableStateOf(false) }
-                    TextButton(onClick = { show = !show }) { Text(if (show) "收起闪退记录" else "查看上次闪退记录（仅本机）") }
-                    if (show) {
-                        Text(state.diagnostic, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = state.clearDiagnostic) { Text("清除记录") }
-                    }
-                }
+                Text("在手表上打开 Spotify Remote，长按 UP，在音乐来源菜单中切换到 CPPlayer。", Modifier.padding(vertical = 14.dp), color = colors.onSurfaceVariant)
             }
         }
     }
