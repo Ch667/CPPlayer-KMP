@@ -31,7 +31,10 @@ class CPPlayerApplication : Application() {
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 try {
                     val summary = generateSequence(error) { it.cause }.take(4).joinToString("\n") { cause ->
-                        cause.javaClass.name + "\n" + cause.stackTrace.take(5).joinToString("\n") {
+                        val missing = if (cause is ClassNotFoundException || cause is android.os.BadParcelableException) {
+                            Regex("""(?:[a-zA-Z_][a-zA-Z0-9_]*\.){2,}[A-Z][A-Za-z0-9_$]*""").find(cause.message.orEmpty())?.value?.take(160)
+                        } else null
+                        cause.javaClass.name + (missing?.let { ": $it" } ?: "") + "\n" + cause.stackTrace.take(5).joinToString("\n") {
                             "${it.className}.${it.methodName}:${it.lineNumber}"
                         }
                     }

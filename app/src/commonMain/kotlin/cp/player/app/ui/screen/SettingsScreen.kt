@@ -477,7 +477,7 @@ internal fun SettingsGroupedList(
                 }
             }
         }
-        SettingsSection("Garmin Connect · 测试版 3") {
+        SettingsSection("Garmin Connect · 测试版 4") {
             cp.player.app.ui.component.SettingsSwitchItem(
                 title = "手表遥控", checked = garminEnabled,
                 onCheckedChange = garmin::setEnabled, index = 0, total = 1,

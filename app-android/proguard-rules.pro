@@ -153,3 +153,7 @@
     native <methods>;
 }
 
+
+# Garmin Connect sends Parcelable objects across processes using their original class names.
+-keep class com.garmin.android.connectiq.** { *; }
+-keep interface com.garmin.android.connectiq.** { *; }
