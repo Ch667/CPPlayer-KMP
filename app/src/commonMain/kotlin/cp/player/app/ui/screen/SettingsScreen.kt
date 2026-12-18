@@ -464,7 +464,6 @@ internal fun SettingsGroupedList(
     onSelect: (SettingsEntry) -> Unit,
 ) {
     val strings = cpStrings()
-    if (cp.player.app.remote.GarminSettings.available) WatchRemoteEntry()
     SettingsGroup.entries.forEach { group ->
         val groupEntries = entries.filter { it.group == group }
         if (groupEntries.isEmpty()) return@forEach

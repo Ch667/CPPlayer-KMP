@@ -2,6 +2,7 @@ package cp.player.app.ui.screen
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CloudSync
@@ -1109,6 +1110,17 @@ private fun accountEntries(): List<SettingsEntry> = listOf(
  * 「连接与集成」分组设置入口。
  */
 private fun connectivityEntries(): List<SettingsEntry> = listOf(
+    SettingsEntry(
+        id = "garmin_remote",
+        group = SettingsGroup.CONNECTIVITY,
+        titleOf = { "手表遥控" },
+        subtitleOf = { "通过 Garmin Connect 控制播放" },
+        icon = Icons.Filled.Watch,
+        accent = SettingsAccent.PRIMARY,
+        androidOnly = true,
+        keywords = listOf("佳明", "手表连接", "手表遥控", "蓝牙", "Garmin", "Connect IQ", "Spotify Remote"),
+        screen = { _ -> WatchRemoteScreen() },
+    ),
     SettingsEntry(
         id = "external_access",
         group = SettingsGroup.CONNECTIVITY,
