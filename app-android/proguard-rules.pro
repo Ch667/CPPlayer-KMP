@@ -158,3 +158,6 @@
 -keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver { <init>(); }
 -keep class cp.player.app.widget.** { *; }
 
+
+-keep class com.garmin.android.connectiq.** { *; }
+-keep interface com.garmin.android.connectiq.** { *; }

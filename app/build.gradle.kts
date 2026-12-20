@@ -146,6 +146,7 @@ kotlin {
             dependsOn(jvmMain)
             dependencies {
                 implementation(libs.androidx.activity.compose)
+                implementation("com.garmin.connectiq:ciq-companion-app-sdk:2.4.0")
                 implementation(libs.androidx.core.ktx)
                 implementation(libs.androidx.media.compat)
                 implementation(libs.kotlinx.coroutines.android)

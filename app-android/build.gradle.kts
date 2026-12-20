@@ -59,7 +59,7 @@ android {
         }
     }
     defaultConfig {
-        applicationId = "cp.player"
+        applicationId = "cp.player.garmin"
         minSdk = 24
         targetSdk = 35
         versionCode = appVersionCode

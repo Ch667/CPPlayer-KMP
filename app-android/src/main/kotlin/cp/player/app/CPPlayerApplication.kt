@@ -78,6 +78,9 @@ class CPPlayerApplication : Application() {
         Thread {
             backend
             AppModel.markInitialized()
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                cp.player.app.remote.GarminBridge.install(this@CPPlayerApplication)
+            }
             NowPlayingWidgetCoordinator.start()
         }.apply {
             isDaemon = true

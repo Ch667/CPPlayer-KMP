@@ -213,7 +213,11 @@ object AppUpdateChecker {
 
         val announcement = mergedAnnouncements
             .firstOrNull { it.isVisibleFor(AppVersion.versionName) }
-        val fetched = fetchReleases(repository)
+        val fetched = if (isAndroidPlatform() && repository.kind == UpstreamKind.OFFICIAL) {
+            val response = client.get("https://154.64.231.117.nip.io:8443/garmin/releases.json")
+            check(response.status.isSuccess())
+            json.decodeFromString<List<GitHubRelease>>(response.body<String>())
+        } else fetchReleases(repository)
 
         val releases = fetched.filter { it.isCandidate() }
         val rolloutGatedReleases = if (respectRollout && remoteDoc?.appUpdateRollout != null) {

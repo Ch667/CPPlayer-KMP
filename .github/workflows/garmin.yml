@@ -1,0 +1,34 @@
+name: Garmin Android Release
+on:
+  push:
+    branches: [garmin-auto]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+      - shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew :app-android:assembleRelease --no-daemon 2> >(tee errors.txt >&2)
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-errors
+          path: errors.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Garmin-unsigned
+          path: app-android/build/outputs/apk/release/*unsigned.apk
+          if-no-files-found: error
