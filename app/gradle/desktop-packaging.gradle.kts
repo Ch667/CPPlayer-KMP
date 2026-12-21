@@ -27,6 +27,9 @@ private val openJ9GcJvmArgs = extra["cpOpenJ9GcJvmArgs"] as List<String>
 private val desktopRunHeapArgs = extra["cpDesktopRunHeapArgs"] as List<String>
 
 @Suppress("UNCHECKED_CAST")
+private val gcJvmArgs = extra["cpGcJvmArgs"] as List<String>
+
+@Suppress("UNCHECKED_CAST")
 private val serialGcJvmArgs = extra["cpSerialGcJvmArgs"] as List<String>
 
 private val hostJbrPlatform = extra["cpHostJbrPlatform"] as String?
@@ -155,6 +158,7 @@ tasks.register<Exec>("packageWindowsVelopack") {
     val rootProjectDirFile = rootProject.layout.projectDirectory.asFile
     val buildDirFile = layout.buildDirectory.get().asFile
     val packageName = cpPackageName
+    val versionName = appVersionName
     val appImageDirFile = buildDirFile.resolve("compose/binaries/main/app/$packageName")
     val graalvmAppDirFile = buildDirFile.resolve("compose/binaries/main/graalvm-app/$packageName")
     val velopackOutDirFile = buildDirFile.resolve("compose/binaries/main/velopack")
@@ -259,10 +263,29 @@ tasks.register<Exec>("packageWindowsVelopack") {
 
     doLast {
         val out = velopackOutDirFile
-        val setup = out.listFiles()?.firstOrNull { it.name.endsWith("-Setup.exe", ignoreCase = true) }
+        val rawSetup = out.listFiles()?.firstOrNull { it.name.endsWith("-Setup.exe", ignoreCase = true) }
             ?: error("vpk 没产出 Setup.exe：${out.absolutePath}")
         check(out.resolve("RELEASES").isFile) {
             "vpk 没产出 RELEASES 更新清单：${out.absolutePath}"
+        }
+        // 给 Windows 安装包和便携包文件名带上版本号，避免不同版本共用同名文件（CDN 长缓存友好）。
+        // 保留 `-Setup.exe` / `-Portable.zip` 后缀以兼容 AppUpdateChecker 与 desktop-release.yml。
+        val versionedSetup = out.resolve("$packageName-$versionName-win-Setup.exe")
+        val setup = if (rawSetup.name != versionedSetup.name) {
+            rawSetup.copyTo(versionedSetup, overwrite = true)
+            rawSetup.delete()
+            versionedSetup
+        } else {
+            rawSetup
+        }
+        val rawPortable = out.listFiles()?.firstOrNull { it.name.endsWith("-Portable.zip", ignoreCase = true) }
+        if (rawPortable != null) {
+            val versionedPortable = out.resolve("$packageName-$versionName-win-Portable.zip")
+            if (rawPortable.name != versionedPortable.name) {
+                rawPortable.copyTo(versionedPortable, overwrite = true)
+                rawPortable.delete()
+                logger.lifecycle("Velopack 便携包：${versionedPortable.name}（${versionedPortable.length() / 1024 / 1024} MiB）")
+            }
         }
         logger.lifecycle("Velopack 产物：${setup.name}（${setup.length() / 1024 / 1024} MiB）in ${out.absolutePath}")
     }
@@ -314,7 +337,7 @@ tasks.matching { it.name == "compileKotlinDesktop" }.configureEach {
     finalizedBy(writeDesktopRuntimeClasspath)
 }
 
-// 本地开发运行家族：固定 debug 渠道、Serial GC，并与打包产物保持同一运行时（JBR / opt-in OpenJ9）。
+// 本地开发运行家族：固定 debug 渠道、默认 Shenandoah GC（可通过 -Pcp.gc 覆盖），并与打包产物保持同一运行时（JBR / opt-in OpenJ9）。
 // ⚠️ 必须包在 afterEvaluate 里：Nucleus/Compose 插件在其 afterEvaluate 覆盖 run 任务 jvmArgs，后注册才能保留生效。
 afterEvaluate {
     val runtimeHomeForRun = if (usingOpenJ9Run) resolvedOpenJ9Home else resolvedJbrHome
@@ -339,8 +362,8 @@ afterEvaluate {
                 .filterNot { it in gcSelectionFlags || it in openJ9GcJvmArgs }
                 .filterNot { it.startsWith("-Xms") || it.startsWith("-Xmx") || it.startsWith("-Xmn") }
                 .filterNot { usingOpenJ9Run && it.startsWith("-Xlog:gc") }
-                .plus(if (usingOpenJ9Run) openJ9GcJvmArgs else serialGcJvmArgs)
-                .plus(if (usingOpenJ9Run) desktopRunHeapArgs.filterNot { it.startsWith("-Xmn") } else desktopRunHeapArgs)
+                .plus(if (usingOpenJ9Run) openJ9GcJvmArgs else gcJvmArgs)
+                .plus(desktopRunHeapArgs)
                 .plus(
                     listOf(
                         "-Dcp.player.releaseChannel=debug",

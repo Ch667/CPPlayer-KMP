@@ -490,6 +490,8 @@ object AppModel {
 
     val desktopPlayerVolumeVisibleFlow: StateFlow<Boolean> get() = appearance.desktopPlayerVolumeVisiblePref.flow
     fun setDesktopPlayerVolumeVisible(visible: Boolean) = appearance.desktopPlayerVolumeVisiblePref.set(visible)
+    val desktopPlayerSpectrumVisibleFlow: StateFlow<Boolean> get() = appearance.desktopPlayerSpectrumVisiblePref.flow
+    fun setDesktopPlayerSpectrumVisible(visible: Boolean) = appearance.desktopPlayerSpectrumVisiblePref.set(visible)
 
     val desktopPlayerExpressiveStyleFlow: StateFlow<Boolean> get() = appearance.desktopPlayerExpressiveStylePref.flow
     fun setDesktopPlayerExpressiveStyle(expressive: Boolean) = appearance.desktopPlayerExpressiveStylePref.set(expressive)
@@ -601,6 +603,24 @@ object AppModel {
 
     val flickDsdModeFlow: StateFlow<Int> get() = playbackPrefs.flickDsdModeFlow
     fun setFlickDsdMode(mode: Int) = playbackPrefs.setFlickDsdMode(mode)
+    val ffmpegEnabledFlow: StateFlow<Boolean> get() = playbackPrefs.ffmpegEnabledFlow
+    fun setFfmpegEnabled(enabled: Boolean) = playbackPrefs.setFfmpegEnabled(enabled)
+    val ffmpegModeFlow: StateFlow<Int> get() = playbackPrefs.ffmpegModeFlow
+    fun setFfmpegMode(mode: Int) = playbackPrefs.setFfmpegMode(mode)
+    val ffmpegPathFlow: StateFlow<String> get() = playbackPrefs.ffmpegPathFlow
+    fun setFfmpegPath(path: String) = playbackPrefs.setFfmpegPath(path)
+    val resamplerTargetRateFlow: StateFlow<Int> get() = playbackPrefs.resamplerTargetRateFlow
+    fun setResamplerTargetRate(rateHz: Int) = playbackPrefs.setResamplerTargetRate(rateHz)
+    val resamplerAlgorithmFlow: StateFlow<Int> get() = playbackPrefs.resamplerAlgorithmFlow
+    fun setResamplerAlgorithm(algorithm: Int) = playbackPrefs.setResamplerAlgorithm(algorithm)
+    val usbVolumeModeFlow: StateFlow<Int> get() = playbackPrefs.usbVolumeModeFlow
+    fun setUsbVolumeMode(mode: Int) = playbackPrefs.setUsbVolumeMode(mode)
+    val usbBitDepthFlow: StateFlow<Int> get() = playbackPrefs.usbBitDepthFlow
+    fun setUsbBitDepth(bitDepth: Int) = playbackPrefs.setUsbBitDepth(bitDepth)
+    val usbVerifyClockFlow: StateFlow<Boolean> get() = playbackPrefs.usbVerifyClockFlow
+    fun setUsbVerifyClock(enabled: Boolean) = playbackPrefs.setUsbVerifyClock(enabled)
+    val usbHardwareMuteFlow: StateFlow<Boolean> get() = playbackPrefs.usbHardwareMuteFlow
+    fun setUsbHardwareMute(enabled: Boolean) = playbackPrefs.setUsbHardwareMute(enabled)
     fun syncFlickEngineToggles() = playbackPrefs.syncFlickEngineToggles()
 
     val audioEffectFlow: StateFlow<AudioEffectConfig> get() = playbackPrefs.audioEffectFlow
@@ -742,6 +762,14 @@ object AppModel {
     val showRubyLyricsFlow: StateFlow<Boolean> get() = uiPrefs.showRubyLyricsPref.flow
     fun showRubyLyrics(): Boolean = uiPrefs.showRubyLyricsPref.value
     fun setShowRubyLyrics(enabled: Boolean) = uiPrefs.showRubyLyricsPref.set(enabled)
+
+    val showRomanizationLyricsFlow: StateFlow<Boolean> get() = uiPrefs.showRomanizationLyricsPref.flow
+    fun showRomanizationLyrics(): Boolean = uiPrefs.showRomanizationLyricsPref.value
+    fun setShowRomanizationLyrics(enabled: Boolean) = uiPrefs.showRomanizationLyricsPref.set(enabled)
+
+    val lyricsAlignmentModeFlow: StateFlow<LyricsAlignmentMode> get() = uiPrefs.lyricsAlignmentModePref.flow
+    fun lyricsAlignmentMode(): LyricsAlignmentMode = uiPrefs.lyricsAlignmentModePref.value
+    fun setLyricsAlignmentMode(mode: LyricsAlignmentMode) = uiPrefs.lyricsAlignmentModePref.set(mode)
 
     val mobilePlayerCustomConfigFlow: StateFlow<MobilePlayerCustomConfig> get() = uiPrefs.mobilePlayerCustomConfigFlow
     fun mobilePlayerCustomConfig(): MobilePlayerCustomConfig = uiPrefs.mobilePlayerCustomConfigFlow.value
@@ -891,6 +919,19 @@ object AppModel {
     fun clearSearchHistory() = historyController.clearSearchHistory()
     val recentTracksFlow: StateFlow<List<TrackSummary>> get() = historyController.recentTracksFlow
     fun startHistoryRecorder() = historyController.startHistoryRecorder()
+
+    private var webDavAutoBackupStarted = false
+
+    /** 按用户配置的间隔在后台尝试执行一次 WebDAV 自动备份（失败静默记录到配置状态）。 */
+    fun startWebDavAutoBackup() {
+        if (webDavAutoBackupStarted) return
+        webDavAutoBackupStarted = true
+        modelScope.launch(cp.player.core.util.PlatformDispatchers.IO) {
+            runCatching {
+                backend.webDavBackupService.maybeRunAutoBackup(appVersion = backend.appVersionName())
+            }
+        }
+    }
     val queueContinueLoadingFlow: StateFlow<Boolean> get() = historyController.queueContinueLoadingFlow
     internal fun personalFmSource(mode: String, subMode: String): String = historyController.personalFmSource(mode, subMode)
     fun startFmAutoLoader() = historyController.startFmAutoLoader()
@@ -915,6 +956,10 @@ object AppModel {
     val annualAiNotesHiddenFlow: StateFlow<Boolean> get() = insightsController.annualAiNotesHiddenPref.flow
     val annualNarrativeLensFlow: StateFlow<AnnualNarrativeLens> get() = insightsController.annualNarrativeLensPref.flow
     val insightsWriteErrorFlow: StateFlow<String?> get() = insightsController.insightsWriteErrorFlow
+    val cloudListeningFlow: StateFlow<CloudListeningSnapshot> get() = insightsController.cloudListeningFlow
+
+    fun refreshCloudListeningStats(range: String = cloudListeningFlow.value.range) =
+        insightsController.refreshCloudListeningStats(range)
 
     fun todayKey(): String = insightsController.todayKey()
     fun startListeningRecorder() = insightsController.startListeningRecorder()

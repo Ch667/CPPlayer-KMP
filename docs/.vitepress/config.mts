@@ -23,13 +23,13 @@ export default defineConfig({
   title: 'CPPlayer',
   titleTemplate: ':title · CPPlayer 文档',
   description: '跨平台音乐播放器（Kotlin Multiplatform）文档：用户指南、Provider 开发、架构、对外集成与发布。',
-  base: '/CPPlayer-KMP/',
+  base: '/',
   srcExclude: ['node_modules/**'],
   lastUpdated: true,
   cleanUrls: false,
 
   head: [
-    ['link', { rel: 'icon', type: 'image/png', href: '/CPPlayer-KMP/logo.png' }],
+    ['link', { rel: 'icon', type: 'image/png', href: '/logo.png' }],
     ['meta', { name: 'theme-color', content: '#4F55A5' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'CPPlayer 文档' }],
@@ -41,8 +41,7 @@ export default defineConfig({
     lineNumbers: false,
   },
 
-  sitemap: { hostname: 'https://aurora-nasa-1.github.io/CPPlayer-KMP/' },
-
+    sitemap: { hostname: 'https://cpplayer-kmp.aurora-nasa.shop/' },
   // 全文搜索用 Pagefind：VitePress 自带的 MiniSearch 按空格与标点切词，
   // 对中文会把整句当成一个词。Pagefind 对 CJK 走字符 n-gram 索引，
   // 查询侧再用 Intl.Segmenter 断词，中文短语才能命中。
@@ -84,13 +83,17 @@ export default defineConfig({
             { text: '分域实现', link: '/dev/providers/WORKFLOWS' },
             { text: 'JavaScript / TypeScript', link: '/dev/providers/JS' },
             { text: '原生库', link: '/dev/providers/NATIVE' },
+            { text: '缓存与多档封面', link: '/dev/providers/OPTIONAL_CACHE_AND_IMAGES' },
+            { text: 'DRM 验收', link: '/dev/providers/DRM_VERIFICATION' },
+            { text: '兼容性与冻结规则', link: '/dev/providers/GA_FREEZE_CHECKLIST' },
+            { text: '契约修订记录', link: '/dev/providers/CONTRACT_REVISIONS' },
           ],
         },
         {
           text: '参考',
           items: [
-            { text: '操作总表（161 项）', link: '/dev/providers/SDK_OPERATIONS' },
-            { text: '字段与类型（155 条）', link: '/dev/providers/SDK_TYPES' },
+            { text: '操作总表（176 项）', link: '/dev/providers/SDK_OPERATIONS' },
+            { text: '字段与类型（182 条）', link: '/dev/providers/SDK_TYPES' },
           ],
         },
       ],
@@ -111,6 +114,7 @@ export default defineConfig({
             { text: 'Feature Flag 规范', link: '/dev/FEATURE_FLAGS' },
             { text: '构建与验证', link: '/dev/BUILD' },
             { text: 'FlickEngine 接入', link: '/dev/FLICK_ENGINE' },
+            { text: '缓存与图片管线', link: '/dev/IMAGE_AND_CACHE_PIPELINE' },
             { text: '字体栈', link: '/dev/FONTS' },
             { text: '国际化（i18n）', link: '/dev/I18N' },
             { text: 'A2UI 生成式界面', link: '/dev/A2UI' },
@@ -120,7 +124,9 @@ export default defineConfig({
           text: '集成与发布',
           items: [
             { text: '对外集成 API v1', link: '/dev/INTEGRATION_API' },
+            { text: '客户端完整性与更新源', link: '/dev/UPDATE_INTEGRITY' },
             { text: '发布流程', link: '/dev/RELEASE' },
+            { text: 'FlickEngine VIP 与发版资产', link: '/dev/FLICK_VIP_RELEASE' },
           ],
         },
       ],

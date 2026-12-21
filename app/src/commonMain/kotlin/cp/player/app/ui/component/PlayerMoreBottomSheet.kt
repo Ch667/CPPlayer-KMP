@@ -124,6 +124,7 @@ fun PlayerMoreBottomSheet(
     immersiveLyrics: Boolean = false,
     onToggleImmersiveLyrics: (() -> Unit)? = null,
     onOpenPlayerSettings: () -> Unit = {},
+    onOpenAudioEffects: (() -> Unit)? = null,
 ) {
     if (LocalWindowChromeActive.current) {
         DesktopRightSideDrawer(onDismissRequest = onDismiss, width = 420.dp) {
@@ -148,6 +149,7 @@ fun PlayerMoreBottomSheet(
                 immersiveLyrics = immersiveLyrics,
                 onToggleImmersiveLyrics = onToggleImmersiveLyrics,
                 onOpenPlayerSettings = onOpenPlayerSettings,
+                onOpenAudioEffects = onOpenAudioEffects,
                 onOpenDjDesk = onOpenDjDesk,
                 onOpenLyricPoster = onOpenLyricPoster,
                 onTranslateLyricsWithAi = onTranslateLyricsWithAi,
@@ -183,6 +185,7 @@ fun PlayerMoreBottomSheet(
                 immersiveLyrics = immersiveLyrics,
                 onToggleImmersiveLyrics = onToggleImmersiveLyrics,
                 onOpenPlayerSettings = onOpenPlayerSettings,
+                onOpenAudioEffects = onOpenAudioEffects,
                 onOpenDjDesk = onOpenDjDesk,
                 onOpenLyricPoster = onOpenLyricPoster,
                 onTranslateLyricsWithAi = onTranslateLyricsWithAi,
@@ -227,6 +230,7 @@ fun PlayerMoreContent(
     immersiveLyrics: Boolean = false,
     onToggleImmersiveLyrics: (() -> Unit)? = null,
     onOpenPlayerSettings: () -> Unit = {},
+    onOpenAudioEffects: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -236,6 +240,7 @@ fun PlayerMoreContent(
     val feedback = rememberSheetFeedback(onDismiss)
     val canSwitchQuality = qualityLevel.isNotBlank()
     var activeTab by remember { mutableStateOf(0) } // 0 = 更多操作, 1 = 音质切换
+    var showRealtimeSpectrum by remember(track.id) { mutableStateOf(false) }
     val lyricOffset = LyricOffsetManager.getOffset(track.id)
     val lyricOffsetSummary = if (lyricOffset == 0L) null else {
         val sign = if (lyricOffset > 0L) "+" else ""
@@ -548,6 +553,31 @@ fun PlayerMoreContent(
                             )
                             add(
                                 MoreListEntry(
+                                    label = if (isZh) "实时频谱分析仪" else "Real-Time Spectrum",
+                                    badge = "LIVE",
+                                    icon = Icons.Rounded.GraphicEq,
+                                    showChevron = true,
+                                    onClick = { showRealtimeSpectrum = true },
+                                ),
+                            )
+                            if (onOpenAudioEffects != null) {
+                                add(
+                                    MoreListEntry(
+                                        label = if (isZh) "音效与音频引擎" else "Audio Effects & Engine",
+                                        icon = Icons.Filled.Tune,
+                                        showChevron = true,
+                                        onClick = {
+                                            feedback.run(
+                                                if (isZh) "音效与音频引擎" else "Audio Effects & Engine",
+                                                { onOpenAudioEffects() },
+                                                true,
+                                            )
+                                        },
+                                    ),
+                                )
+                            }
+                            add(
+                                MoreListEntry(
                                     label = s.player.songInfo,
                                     badge = activeQualityLabel,
                                     icon = Icons.Rounded.Info,
@@ -608,6 +638,13 @@ fun PlayerMoreContent(
                 onSelect = { activeTab = it },
             )
         }
+    }
+
+    if (showRealtimeSpectrum) {
+        RealtimeSpectrumDialog(
+            track = track,
+            onDismiss = { showRealtimeSpectrum = false },
+        )
     }
 }
 
@@ -1092,6 +1129,9 @@ fun PlayerMoreSheets(
             onOpenPlayerSettings = {
                 appNavigator.pushRoot(AppRoute.MobilePlayerSettings())
             },
+            onOpenAudioEffects = {
+                appNavigator.pushRoot(AppRoute.AudioEngineSettings)
+            },
             onOpenDjDesk = { sheets.showDjDesk = true },
             onOpenLyricPoster = { sheets.showLyricPoster = true },
             onTranslateLyricsWithAi = onTranslateAction,
@@ -1202,6 +1242,9 @@ fun SongInfoDialog(
     val isZh = s.player.songInfo == "歌曲信息"
     val canSwitchQuality = qualityLevel.isNotBlank() && onSelectQuality != null
     var selectedTab by remember { mutableStateOf(1) } // 0 = 音质, 1 = 信息
+    val analyzablePath = remember(track.id) { resolveAnalyzableLocalPath(track.id) }
+    var showSpectrum by remember(track.id) { mutableStateOf(false) }
+    var showRealtimeSpectrum by remember(track.id) { mutableStateOf(false) }
 
     val sheetBody: @Composable () -> Unit = {
         val colors = MaterialTheme.colorScheme
@@ -1363,7 +1406,23 @@ fun SongInfoDialog(
                                 lyricsSummary = lyricsSummary,
                                 onArtistClick = onArtistClick,
                                 artistFallback = s.home.unknownArtist,
-                            ),
+                            ) + listOf(
+                                SheetInfoRow(
+                                    label = if (isZh) "实时频谱分析仪" else "Real-Time Spectrum",
+                                    value = if (isZh) "查看真实源与重采样后实时 FFT 频谱对比" else "Live dual-tap FFT spectrum (real vs resampled)",
+                                    icon = Icons.Rounded.GraphicEq,
+                                    onClick = { showRealtimeSpectrum = true },
+                                ),
+                            ) + if (!analyzablePath.isNullOrBlank()) {
+                                listOf(
+                                    SheetInfoRow(
+                                        label = if (isZh) "频谱与音质分析" else "Spectrum & Quality",
+                                        value = if (isZh) "检测高频截断、真假无损与位深网格" else "Inspect cutoff, lossless validity & bit depth",
+                                        icon = Icons.Rounded.GraphicEq,
+                                        onClick = { showSpectrum = true },
+                                    ),
+                                )
+                            } else emptyList(),
                         )
                     }
                 }
@@ -1397,6 +1456,24 @@ fun SongInfoDialog(
         ) {
             sheetBody()
         }
+    }
+
+    if (showSpectrum && !analyzablePath.isNullOrBlank()) {
+        AudioSpectrumDialog(
+            track = track,
+            localPath = analyzablePath,
+            formatHint = formatInfo?.codecName.orEmpty(),
+            sampleRateHint = formatInfo?.sampleRate ?: 0,
+            bitDepthHint = formatInfo?.bitDepth ?: 0,
+            onDismiss = { showSpectrum = false },
+        )
+    }
+
+    if (showRealtimeSpectrum) {
+        RealtimeSpectrumDialog(
+            track = track,
+            onDismiss = { showRealtimeSpectrum = false },
+        )
     }
 }
 

@@ -2,6 +2,7 @@ package cp.player.app.ui.screen
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
@@ -347,6 +348,18 @@ internal fun generalEntries(): List<SettingsEntry> = listOf(
                     keywords = listOf("注音", "假名", "振假名", "日文", "furigana"),
                 )
                 item(
+                    id = "mobile_player_lyrics_romanization",
+                    titleOf = { it.playback.showRomanizationLyrics },
+                    subtitleOf = { it.playback.showRomanizationLyricsSubtitle },
+                    keywords = listOf("罗马音", "音译", "拼音", "读音", "romanization", "romaji"),
+                )
+                item(
+                    id = "mobile_player_lyrics_alignment",
+                    titleOf = { it.playback.lyricsAlignmentMode },
+                    subtitleOf = { it.playback.lyricsAlignmentModeSubtitle },
+                    keywords = listOf("歌词位置", "靠左", "靠右", "对齐", "对唱", "alignment", "left", "right"),
+                )
+                item(
                     id = "mobile_player_lyrics_segmentation",
                     titleOf = { it.playback.lyricsWordSegmentation },
                     subtitleOf = { it.playback.lyricsWordSegmentationSubtitle },
@@ -520,11 +533,23 @@ internal fun generalEntries(): List<SettingsEntry> = listOf(
                 },
                 keywords = listOf(
                     "音频引擎", "内核", "flick", "engine", "发烧", "hires", "dac", "直通", "源码输出",
-                    "独占", "共享", "输出模式", "media3", "exoplayer", "oboe",
+                    "独占", "共享", "输出模式", "media3", "exoplayer", "oboe", "ffmpeg", "解码",
                 ),
                 sectionOf = {
                     if (isAndroidPlatform()) it.playback.sectionAudioEngineAndroid else it.playback.sectionAudioOutputDesktop
                 },
+            )
+            item(
+                id = "playback_ffmpeg_decoder",
+                titleOf = { it.engine.ffmpegEnableTitle },
+                subtitleOf = {
+                    if (isAndroidPlatform()) it.engine.ffmpegEnableNoteAndroid else it.engine.ffmpegEnableNoteDesktop
+                },
+                keywords = listOf(
+                    "ffmpeg", "解码", "decoder", "格式", "ape", "wma", "tta", "tak", "ac3", "dts",
+                    "mka", "webm", "扩展解码", "media3", "flick",
+                ),
+                sectionOf = { it.engine.sectionFfmpeg },
             )
             item(
                 id = "playback_wasapi_exclusive",
@@ -724,6 +749,61 @@ internal fun generalEntries(): List<SettingsEntry> = listOf(
             }
         },
         screen = { _ -> StorageSettingsScreen() },
+    ),
+    SettingsEntry(
+        id = "backup_restore",
+        group = SettingsGroup.ESSENTIAL,
+        titleOf = { it.backup.entryTitle },
+        subtitleOf = { it.backup.entrySubtitle },
+        icon = Icons.Filled.Backup,
+        accent = SettingsAccent.SECONDARY,
+        keywords = listOf(
+            "备份", "恢复", "导入", "导出", "WebDAV", "云备份", "同步", "坚果云", "nextcloud", "alist", "owncloud",
+            "backup", "restore", "export", "import", "webdav", "dav", "sync", "zip", "json", "迁移",
+        ),
+        subItems = subItems {
+            section({ it.backup.sectionLocal }) {
+                item(
+                    id = "backup_export_zip",
+                    titleOf = { it.backup.exportZipTitle },
+                    subtitleOf = { it.backup.exportZipSubtitle },
+                    keywords = listOf("导出", "备份", "zip", "export", "backup"),
+                )
+                item(
+                    id = "backup_import_zip",
+                    titleOf = { it.backup.importZipTitle },
+                    subtitleOf = { it.backup.importZipSubtitle },
+                    keywords = listOf("恢复", "导入", "zip", "restore", "import"),
+                )
+                item(
+                    id = "backup_export_json",
+                    titleOf = { it.backup.exportJsonTitle },
+                    subtitleOf = { it.backup.exportJsonSubtitle },
+                    keywords = listOf("json", "导出", "设置", "export"),
+                )
+                item(
+                    id = "backup_import_json",
+                    titleOf = { it.backup.importJsonTitle },
+                    subtitleOf = { it.backup.importJsonSubtitle },
+                    keywords = listOf("json", "导入", "恢复", "import"),
+                )
+            }
+            section({ it.backup.sectionWebDav }) {
+                item(
+                    id = "backup_webdav_config",
+                    titleOf = { it.backup.webDavEnabled },
+                    subtitleOf = { it.backup.webDavEnabledNote },
+                    keywords = listOf("webdav", "坚果云", "nextcloud", "alist", "云备份", "同步", "自动备份"),
+                )
+                item(
+                    id = "backup_webdav_now",
+                    titleOf = { it.backup.webDavBackupNow },
+                    subtitleOf = { it.backup.webDavBackupNowNote },
+                    keywords = listOf("立即备份", "上传", "云备份", "webdav"),
+                )
+            }
+        },
+        screen = { _ -> BackupRestoreSettingsScreen() },
     ),
     SettingsEntry(
         id = "shortcuts",

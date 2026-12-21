@@ -48,6 +48,8 @@ import cp.player.core.provider.BackendProvider
 import cp.player.core.provider.ModuleManager
 import cp.player.core.provider.ProviderCookieStorage
 import cp.player.core.provider.ProviderManager
+import cp.player.core.provider.formatProviderRevisionMismatchHint
+import cp.player.core.provider.hasContractRevisionMismatch
 import cp.player.core.pluginrepo.InstalledRepositoryPlugin
 import cp.player.core.pluginrepo.PluginInstallOutcome
 import cp.player.core.pluginrepo.PluginRepositoryService
@@ -462,12 +464,7 @@ class MusicBackend private constructor(
                         it.status == cp.player.core.model.DownloadStatus.COMPLETED
                 }
                 if (task != null && task.localPath != null && cp.player.core.util.PlatformSupport.exists(task.localPath)) {
-                    val basePath = task.localPath.substringBeforeLast('.', "")
-                    val localCover = if (basePath.isNotBlank()) {
-                        if (cp.player.core.util.PlatformSupport.exists("$basePath.jpg")) "file:///$basePath.jpg"
-                        else if (cp.player.core.util.PlatformSupport.exists("$basePath.png")) "file:///$basePath.png"
-                        else null
-                    } else null
+                    val localCover = cp.player.core.download.DownloadCompanionFiles.findCoverUri(task.localPath)
                     cp.player.core.music.TrackSummary(
                         id = mediaId,
                         name = task.title,
@@ -575,6 +572,24 @@ class MusicBackend private constructor(
             cacheDir = PlatformSupport.dataDir(context) + "/lyrics-plugin-cache",
         )
     }
+
+    /** 全量备份 / 导出 / 恢复管理器。 */
+    val backupManager: cp.player.core.backup.BackupManager by lazy {
+        cp.player.core.backup.BackupManager(
+            dataDirProvider = { PlatformSupport.dataDir(context) },
+        )
+    }
+
+    /** WebDAV 云端备份与恢复服务。 */
+    val webDavBackupService: cp.player.core.backup.WebDavBackupService by lazy {
+        cp.player.core.backup.WebDavBackupService(
+            dataDirProvider = { PlatformSupport.dataDir(context) },
+            backupManager = backupManager,
+        )
+    }
+
+    /** 当前应用版本名称（供备份清单与自动备份使用）。 */
+    fun appVersionName(): String = applicationVersionName.orEmpty()
 
     private val pluginRepositoriesLazy = lazy {
         PluginRepositoryService(
@@ -980,7 +995,23 @@ class MusicBackend private constructor(
         } catch (e: Exception) {
             BackendResult.Error("Provider credential check failed", cause = e)
         } catch (e: Throwable) {
-            if (e.isNativeLinkageError()) BackendResult.Error("Provider native library error", cause = e)
+            if (e.isNativeLinkageError()) {
+                val provider = providerManager.currentProvider ?: state.activeProvider
+                val mismatch = provider?.hasContractRevisionMismatch() == true
+                val message = if (mismatch) {
+                    "Provider native library error（${formatProviderRevisionMismatchHint(provider)}）"
+                } else {
+                    "Provider native library error（可能需要升级音源，请前往「插件中心 → 更新」检查并更新）"
+                }
+                BackendResult.Error(
+                    message = message,
+                    cause = e,
+                    category = cp.player.sdk.FailureCategory.RUNTIME,
+                    reason = if (mismatch) "contract_revision_mismatch" else null,
+                    userMessage = message,
+                    recoveryAction = cp.player.sdk.RecoveryAction.UPDATE_PROVIDER,
+                )
+            }
             else throw e
         }
 

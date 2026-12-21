@@ -84,8 +84,10 @@ fun SongDetailInfoDialog(
     val isZh = s.player.songInfo == "歌曲信息"
     val navigator = LocalAppNavigator.current
     val activeProvider by AppModel.activeProviderFlow.collectAsState()
-    val localPath = remember(track.id) { localTrackPath(track.id) }
-    val isLocal = localPath != null
+    val localPath = remember(track.id) { resolveAnalyzableLocalPath(track.id) }
+    val isLocal = remember(track.id) { localTrackPath(track.id) != null }
+    var showSpectrum by remember(track.id) { mutableStateOf(false) }
+    var showRealtimeSpectrum by remember(track.id) { mutableStateOf(false) }
     val localItem = remember(track.id) {
         localPath?.let { path ->
             runCatching {
@@ -103,6 +105,7 @@ fun SongDetailInfoDialog(
                 artist = track.artist,
                 album = track.album ?: "",
                 durationMs = track.durationMs,
+                mvId = track.mvId,
             )
             (runCatching { AppModel.musicRepository.getSongDetailInfo(track.id, fallback) }.getOrNull()
                 as? BackendResult.Success)?.data
@@ -409,6 +412,24 @@ fun SongDetailInfoDialog(
                             ),
                         )
                     }
+                    add(
+                        DetailRow(
+                            label = if (isZh) "实时频谱分析仪" else "Real-Time Spectrum",
+                            value = if (isZh) "查看真实源与重采样后实时 FFT 频谱对比" else "Live dual-tap FFT spectrum (real vs resampled)",
+                            icon = Icons.Rounded.GraphicEq,
+                            onClick = { showRealtimeSpectrum = true },
+                        ),
+                    )
+                    if (!localPath.isNullOrBlank()) {
+                        add(
+                            DetailRow(
+                                label = if (isZh) "频谱与音质分析" else "Spectrum & Quality Analysis",
+                                value = if (isZh) "检测高频截断、真假无损与位深网格" else "Inspect cutoff, lossless validity & bit depth",
+                                icon = Icons.Rounded.GraphicEq,
+                                onClick = { showSpectrum = true },
+                            ),
+                        )
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap)) {
@@ -474,6 +495,24 @@ fun SongDetailInfoDialog(
         ) {
             sheetBody(false)
         }
+    }
+
+    if (showSpectrum && !localPath.isNullOrBlank()) {
+        AudioSpectrumDialog(
+            track = track,
+            localPath = localPath,
+            formatHint = localItem?.metadata?.codec.orEmpty(),
+            sampleRateHint = localItem?.metadata?.sampleRateHz ?: 0,
+            bitDepthHint = localItem?.metadata?.bitDepth ?: 0,
+            onDismiss = { showSpectrum = false },
+        )
+    }
+
+    if (showRealtimeSpectrum) {
+        RealtimeSpectrumDialog(
+            track = track,
+            onDismiss = { showRealtimeSpectrum = false },
+        )
     }
 }
 

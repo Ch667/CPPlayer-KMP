@@ -125,6 +125,9 @@ interface CpStrings {
     /** 音乐洞察、听歌诊断、关于、听歌日历。 */
     val insights: InsightStrings
 
+    /** 备份恢复与 WebDAV 同步。 */
+    val backup: BackupStrings
+
     /** 诊断与健康页（`HealthScreen`）。 */
     val health: HealthStrings
 
@@ -655,6 +658,7 @@ interface StorageStrings {
 
     val downloadDir: String
     val downloadDirAndroid: String
+    val downloadDirPermissionFailed: String
     val downloadDirDefault: String
     val openDir: String
     val openDirNote: String
@@ -821,6 +825,13 @@ interface PlaybackStrings {
     val showMiniPlayerLyricsSubtitle: String get() = "Show the current lyric in the bottom mini player; turn off to show the artist"
     val showRubyLyrics: String get() = "Japanese Furigana"
     val showRubyLyricsSubtitle: String get() = "Show furigana above kanji in Japanese lyrics"
+    val showRomanizationLyrics: String get() = "Romanization"
+    val showRomanizationLyricsSubtitle: String get() = "Show romanized pronunciation below lyrics (TTML, YRC, LRC, and plugins)"
+    val lyricsAlignmentMode: String get() = "Lyrics Alignment"
+    val lyricsAlignmentModeSubtitle: String get() = "Follow duet parts automatically, or align all lyrics left or right"
+    val lyricsAlignmentAuto: String get() = "Auto"
+    val lyricsAlignmentStart: String get() = "Left"
+    val lyricsAlignmentEnd: String get() = "Right"
     val lyricsWordSegmentation: String get() = "Lyric Word Segmentation"
     val lyricsWordSegmentationSubtitle: String get() = "Wrap and segment lyrics by language word boundaries (e.g. Japanese)"
     val smartKaraokeLrc: String get() = "Smart Karaoke for LRC (Beta)"
@@ -1216,6 +1227,12 @@ interface AudioEffectStrings {
     val monoBassNote: String
     val monoBassCrossover: String
     val monoBassAmount: String
+    val upmixerEnabled: String
+    val upmixerNote: String
+    val upmixerLayout: String
+    val upmixerStretch: String
+    val upmixerQuality: String
+    val upmixerMix: String
 
     // ---- 音色与动态增强 ----
     val sectionEnhancement: String
@@ -1252,6 +1269,19 @@ interface AudioEffectStrings {
     val stemModeVocals: String
     val stemModeInstrumental: String
     val stemEmphasisStrength: String
+
+    // ---- FFT 卷积 / 脉冲响应 ----
+    val sectionConvolver: String
+    val convolverEnabled: String
+    val convolverNote: String
+    val convolverIrFile: String
+    val convolverIrNone: String
+    val convolverLoadIr: String
+    val convolverClearIr: String
+    val convolverMix: String
+    val convolverGain: String
+    val convolverNormalize: String
+    val convolverNormalizeNote: String
 }
 
 interface ShortcutStrings {
@@ -2403,6 +2433,47 @@ interface EngineStrings {
     val dsdModeNative: String
     val dsdModeAuto: String
     val togglesNote: String
+
+    // ===== FFmpeg 扩展音频解码（Flick & Media3） =====
+    val ffmpegCapTitle: String
+    val ffmpegCapNoteAndroid: String
+    val ffmpegCapNoteDesktop: String
+    val sectionFfmpeg: String
+    val ffmpegEnableTitle: String
+    val ffmpegEnableNoteAndroid: String
+    val ffmpegEnableNoteDesktop: String
+    val ffmpegModeTitle: String
+    val ffmpegModeFallback: String
+    val ffmpegModePrefer: String
+    val ffmpegNoteAndroid: String
+    val ffmpegNoteDesktop: String
+
+    // ===== 重采样（FlickEngine & Media3） =====
+    val sectionResampler: String
+    val resamplerTargetRateTitle: String
+    val resamplerRateFollowSource: String
+    val resamplerAlgoTitle: String
+    val resamplerAlgoAuto: String
+    val resamplerAlgoR8brain: String
+    val resamplerAlgoRubatoSeptic: String
+    val resamplerAlgoSincHq: String
+    val resamplerAlgoCubic: String
+    val resamplerAlgoLinear: String
+    val resamplerNote: String
+
+    // ===== Android USB 独占硬件控制 =====
+    val sectionUsbHardware: String
+    val usbVolumeModeTitle: String
+    val usbVolumeModeAuto: String
+    val usbVolumeModeSoftware: String
+    val usbVolumeModeFixedMax: String
+    val usbBitDepthTitle: String
+    val usbBitDepthAuto: String
+    val usbVerifyClockTitle: String
+    val usbVerifyClockNote: String
+    val usbHardwareMuteTitle: String
+    val usbHardwareMuteNote: String
+    val usbHardwareNote: String
 
     val badgeActive: String
     val badgeNeedsFlick: String
