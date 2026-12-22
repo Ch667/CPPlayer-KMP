@@ -23,6 +23,7 @@ object GarminBridge {
         ui.change = { enabled ->
             prefs.edit().putBoolean("enabled", enabled).apply()
             ui.enabled = enabled
+            if (!enabled) ui.backgroundChange(false)
             session?.cancel()
             session = null
             commands = null
@@ -48,23 +49,31 @@ object GarminBridge {
             val iq = ConnectIQ.getInstance(context, ConnectIQ.IQConnectType.WIRELESS)
             sdk = iq
             lateinit var listener: ConnectIQ.ConnectIQListener
+            var retry: Job? = null
+            var attempts = 0
+            fun reconnect() {
+                if (session !== scope || !ui.enabled || retry?.isActive == true) return
+                if (attempts >= 5) { ui.status = failure; return }
+                val seconds = 2L shl attempts
+                attempts++
+                ui.status = "Garmin Connect 已断开，${seconds} 秒后重试"
+                retry = scope.launch {
+                    delay(seconds * 1000L)
+                    if (session !== scope || !ui.enabled) return@launch
+                    retry = null
+                    runCatching { iq.initialize(context, false, listener) }.onFailure { reconnect() }
+                }
+            }
             listener = object : ConnectIQ.ConnectIQListener {
-                override fun onInitializeError(status: ConnectIQ.IQSdkErrorStatus) {
-                    scope.launch { ui.status = failure }
-                }
-                override fun onSdkShutDown() {
-                    scope.launch {
-                        if (session === scope && ui.enabled) {
-                            ui.status = "Garmin Connect 已断开，正在等待重连"
-                            scope.launch {
-                                delay(2000)
-                                if (session === scope && ui.enabled) runCatching { iq.initialize(context, false, listener) }.onFailure { ui.status = failure }
-                            }
-                        }
-                    }
-                }
+                override fun onInitializeError(status: ConnectIQ.IQSdkErrorStatus) { scope.launch { reconnect() } }
+                override fun onSdkShutDown() { scope.launch { reconnect() } }
                 override fun onSdkReady() {
-                    scope.launch { registerDevices(iq, scope, commandHandler, failure) }
+                    scope.launch {
+                        retry?.cancel()
+                        retry = null
+                        attempts = 0
+                        registerDevices(iq, scope, commandHandler, failure)
+                    }
                 }
             }
             iq.initialize(context, false, listener)
@@ -101,6 +110,7 @@ object GarminBridge {
                 val key = packet["key"] as? String ?: ""
                 scope.launch {
                     if (session !== scope || !ui.enabled) return@launch
+                    ui.lastRequest = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date())
                     ui.status = "正在处理手表指令"
                     try {
                         val reply = withTimeoutOrNull(12000L) { handler.handle(cmd, page, key) }

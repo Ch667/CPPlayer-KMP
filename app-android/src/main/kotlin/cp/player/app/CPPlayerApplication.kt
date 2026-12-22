@@ -54,6 +54,7 @@ class CPPlayerApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        WatchConnectionService.configure(this)
         // 必须最先注入：ensureAppVersionInitialized → AppVersion.init →
         // FeatureFlags.configure / RemoteConfigManager.init 会立刻访问
         // defaultSettingsStorage，晚于此处注入会在启动时抛 IllegalStateException。

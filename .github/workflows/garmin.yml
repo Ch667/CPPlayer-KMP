@@ -1,7 +1,7 @@
 name: Garmin Android Release
 on:
   push:
-    branches: [garmin-auto]
+    branches: [garmin-screenoff]
   workflow_dispatch:
 permissions:
   contents: read
