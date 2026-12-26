@@ -18,10 +18,26 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
-      - shell: bash
+      - name: Build stable Garmin with verified upstream Flick runtime
+        shell: bash
+        env:
+          FLICK_VIP_PUBLIC_KEY: 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4BG2gE91zdgMsFJ2pqkM4Adot546djDbs7z1FkPPDe7o+fAO/0puwawCGFy65nsUfUVHuUDrk+EGF2jIQnCQpXdoSACt/k5jaUJ5eEZ3Ezf6bzMnucFklUvCcTQltMwQVcuc+vEjE1wiuAyRYqNMPvMdtAcUyOeDMhQEvZKcVfvWbiWbP7esfuNnmLDvNeMpPvWUJmhaw/iTx/Upm/JHmeuwL/0WsNvSiKzpijAb97Jcgx+9dZqS4TH5HHUNeGb8ZFa0I3qmGlJep4Q4joyFlIpylnFX0I1SrgJrkwmlMYo4L0FUMmcA02fbhoONsbciMTCyyPnrbYR7fkr7wLxzjwkRN95hQkAtxQM0nk6iQgqAOJmnRfGh+gl3TxXAkKnYWGB7rMYafutoF3j6vvLH4ogxN1Iofgz4yN20a5bm+1ow534PIKxohcHslhrCzLK+T/c6qSg615V+ahpUgIiFI9vqnCYHSHktAweXH+fy4xkf76/k7iLTUObrJAJMl/j9AgMBAAE='
+          FLICK_ENGINE_TAG: 'flick-native-20261221-spectrum'
+          FLICK_SHA: 'dc101843a8d14941fd5a866607f29bb1ee7a649ec1fcd8d46b0b5edc6e1ccb80'
+          VERSION: '2.12.0'
         run: |
-          set -o pipefail
-          ./gradlew :app-android:assembleRelease --no-daemon 2> >(tee errors.txt >&2)
+          set -euo pipefail
+          exec 2> >(tee errors.txt >&2)
+          export FLICK_ANDROID_JNI_DIR="$RUNNER_TEMP/flick-jni"
+          mkdir -p "$FLICK_ANDROID_JNI_DIR/arm64-v8a"
+          so="$FLICK_ANDROID_JNI_DIR/arm64-v8a/librust_lib_flick_player.so"
+          curl --proto '=https' --retry 3 -fsSL "https://github.com/Aurora-Nasa-1/CPPlayer-KMP/releases/download/$FLICK_ENGINE_TAG/librust_lib_flick_player.so" -o "$so"
+          printf '%s  %s\n' "$FLICK_SHA" "$so" | sha256sum -c
+          grep -aFq -- "$FLICK_VIP_PUBLIC_KEY" "$so"
+          mkdir -p app-android/src/main/assets/garmin
+          cp NOTICE LICENSE THIRD_PARTY_LICENSES.md app-android/src/main/assets/garmin/
+          ./gradlew :app-android:assembleRelease --no-daemon -Pflick.required=true -Papp.versionName="$VERSION" -Papp.releaseChannel=stable
+          unzip -p app-android/build/outputs/apk/release/*unsigned.apk lib/arm64-v8a/librust_lib_flick_player.so | cmp - "$so"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

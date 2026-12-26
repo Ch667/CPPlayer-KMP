@@ -34,6 +34,11 @@ import cp.player.app.ui.util.PageScrollRegistry
 import cp.player.core.playback.flick.FlickEngineManager
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        WatchConnectionService.restore(applicationContext)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

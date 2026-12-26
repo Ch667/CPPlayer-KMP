@@ -42,8 +42,25 @@ internal class WatchRemoteScreen : RoutePage {
                         checked = enabled,
                         enabled = state.available,
                         onCheckedChange = state::setEnabled,
-                        index = 0, total = 1,
+                        index = 0, total = 2,
                     )
+                    SettingsSwitchItem(
+                        title = "熄屏保持连接",
+                        subtitle = when {
+                            state.running -> "后台服务运行中 · 关闭此项即可停止"
+                            state.background -> "服务未运行，请重新开关此项"
+                            else -> "暂停时也保持手表遥控，显示常驻通知，可能增加耗电"
+                        },
+                        checked = state.background,
+                        enabled = enabled,
+                        onCheckedChange = state.backgroundChange,
+                        index = 1, total = 2,
+                    )
+                }
+                if (enabled && state.lastRequest.isNotEmpty()) {
+                    SettingsSection("遥控诊断") {
+                        SettingsClickItem(title = "最近收到手表请求", subtitle = state.lastRequest, index = 0, total = 1)
+                    }
                 }
                 SettingsSection("连接指南") {
                     SettingsClickItem(

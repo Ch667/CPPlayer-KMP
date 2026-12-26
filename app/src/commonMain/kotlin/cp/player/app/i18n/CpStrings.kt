@@ -1944,6 +1944,7 @@ interface LibraryStrings {
 
     // —— 媒体库页 ——
     val tabPlaylists: String
+    val tabAlbums: String
     val tabDownloads: String
     val myMusic: String
     val gridView: String
@@ -1963,7 +1964,12 @@ interface LibraryStrings {
      */
     val quickAccess: String
     fun libraryPlaylistsCount(n: Int): String
+    fun libraryAlbumsCount(n: Int): String
     val libraryOffline: String
+    val syncingAlbumsNote: String
+    val albumsLoadFailed: String
+    val noAlbums: String
+    val noAlbumsNote: String
     val newPlaylist: String
     val insights: String
     val createPlaylist: String
@@ -2159,6 +2165,7 @@ interface AboutStrings {
     val checkingUpdate: String
     fun foundUpdate(v: String): String
     val alreadyLatest: String
+    fun updateCheckFailed(reason: String): String
     val projectSection: String
     val githubProject: String
     val qqGroup: String
