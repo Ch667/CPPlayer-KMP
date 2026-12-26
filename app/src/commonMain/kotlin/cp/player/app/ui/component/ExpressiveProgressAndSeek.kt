@@ -245,8 +245,8 @@ fun CpSeekBar(
     trackKey: Any? = null,
 ) {
     val duration = durationMs.coerceAtLeast(1L).toFloat()
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableStateOf(0f) }
+    var dragging by remember(trackKey) { mutableStateOf(false) }
+    var dragValue by remember(trackKey) { mutableStateOf(0f) }
     val held = rememberHeldSeekTarget(positionMs, durationMs, trackKey)
     val shown = (when {
         dragging -> dragValue
@@ -298,8 +298,10 @@ fun CpSeekBar(
                     haptics.perform(CpHaptic.Tick)
                 }
             },
-            onValueChangeFinished = {
+            onValueChangeFinished = finish@{
+                val valid = dragging && enabled && durationMs > 0L && dragValue.isFinite()
                 dragging = false
+                if (!valid) return@finish
                 lastTickSecond = -1L
                 haptics.perform(CpHaptic.Confirm)
                 val target = dragValue.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
@@ -426,8 +428,8 @@ fun CpPlainSeekBar(
     trackKey: Any? = null,
 ) {
     val duration = durationMs.coerceAtLeast(1L).toFloat()
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableStateOf(0f) }
+    var dragging by remember(trackKey) { mutableStateOf(false) }
+    var dragValue by remember(trackKey) { mutableStateOf(0f) }
     val held = rememberHeldSeekTarget(positionMs, durationMs, trackKey)
     val shown = (when {
         dragging -> dragValue
@@ -440,8 +442,10 @@ fun CpPlainSeekBar(
             dragging = true
             dragValue = it
         },
-        onValueChangeFinished = {
+        onValueChangeFinished = finish@{
+            val valid = dragging && enabled && durationMs > 0L && dragValue.isFinite()
             dragging = false
+            if (!valid) return@finish
             val target = dragValue.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
             held.hold(target)
             onSeek(target)

@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 object GarminSettings {
+    var seekIssue by mutableStateOf("")
+    var clearIssue: () -> Unit = {}
     var background by mutableStateOf(false)
     var running by mutableStateOf(false)
     var lastRequest by mutableStateOf("")

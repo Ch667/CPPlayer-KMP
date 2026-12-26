@@ -35,6 +35,12 @@ internal class WatchRemoteScreen : RoutePage {
                         else -> "开启后可用佳明手表切歌、调音量和选歌单"
                     },
                 )
+                if (state.seekIssue.isNotEmpty()) {
+                    SettingsSection("上次异常退出 · 仅本机") {
+                        androidx.compose.material3.Text(state.seekIssue, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                        androidx.compose.material3.TextButton(onClick = state.clearIssue) { androidx.compose.material3.Text("清除记录") }
+                    }
+                }
                 SettingsSection("播放控制") {
                     SettingsSwitchItem(
                         title = "允许手表遥控",

@@ -92,6 +92,26 @@ class PlayerScreen : RoutePage {
         val initialPositionMs = initialState.positionMs
         val navigator = LocalAppNavigator.current
         val scope = rememberCoroutineScope()
+        // Keep the slider's local preview; cancel superseded seeks before they reach the engine.
+        val seekFromPlayer: (Long) -> Unit = remember(controller, scope) {
+            var pending: kotlinx.coroutines.Job? = null
+            val submit: (Long) -> Unit = seek@{ position ->
+                pending?.cancel()
+                val before = controller.state.value
+                val index = before.currentIndex
+                val mediaId = before.queue.getOrNull(index)?.mediaId ?: return@seek
+                if (before.isLocalizing) return@seek
+                pending = scope.launch {
+                    kotlinx.coroutines.delay(160L)
+                    val now = controller.state.value
+                    if (now.currentIndex != index || now.queue.getOrNull(index)?.mediaId != mediaId ||
+                        now.sourceId != before.sourceId || now.isLocalizing) return@launch
+                    val duration = now.durationMs.takeIf { it > 0 } ?: now.currentTrack?.durationMs ?: 0L
+                    if (duration > 0L) controller.seekTo(position.coerceIn(0L, duration))
+                }
+            }
+            submit
+        }
         val onRepeat = { controller.setRepeatMode(state.repeatMode.next()) }
         val onCyclePlayMode = {
             val (nextRepeat, nextShuffle) = resolveMergedPlayMode(
@@ -185,7 +205,7 @@ class PlayerScreen : RoutePage {
                     initialPositionMs = initialPositionMs,
                     onBack = onClosePlayer,
                     onTogglePlay = controller::togglePlayPause,
-                    onSeek = controller::seekTo,
+                    onSeek = seekFromPlayer,
                     onSkipNext = controller::skipNext,
                     onSkipPrev = controller::skipPrevious,
                     onRepeat = onRepeat,
@@ -209,7 +229,7 @@ class PlayerScreen : RoutePage {
                     onVolumeChange = controller::setVolume,
                     onBack = onClosePlayer,
                     onTogglePlay = controller::togglePlayPause,
-                    onSeek = controller::seekTo,
+                    onSeek = seekFromPlayer,
                     onSkipNext = controller::skipNext,
                     onSkipPrev = controller::skipPrevious,
                     onRepeat = onRepeat,
@@ -230,7 +250,7 @@ class PlayerScreen : RoutePage {
                     state = effectiveState,
                     onBack = onClosePlayer,
                     onTogglePlay = controller::togglePlayPause,
-                    onSeek = controller::seekTo,
+                    onSeek = seekFromPlayer,
                     onSkipNext = controller::skipNext,
                     onSkipPrev = controller::skipPrevious,
                     onRepeat = onRepeat,
@@ -258,7 +278,7 @@ class PlayerScreen : RoutePage {
                             animatedVisibilityScope = navAnimScope,
                             onBack = onClosePlayer,
                             onTogglePlay = controller::togglePlayPause,
-                            onSeek = controller::seekTo,
+                            onSeek = seekFromPlayer,
                             onSkipNext = controller::skipNext,
                             onSkipPrev = controller::skipPrevious,
                             onRepeat = onRepeat,
@@ -280,7 +300,7 @@ class PlayerScreen : RoutePage {
                                 animatedVisibilityScope = this,
                                 onBack = onClosePlayer,
                                 onTogglePlay = controller::togglePlayPause,
-                                onSeek = controller::seekTo,
+                                onSeek = seekFromPlayer,
                                 onSkipNext = controller::skipNext,
                                 onSkipPrev = controller::skipPrevious,
                                 onRepeat = onRepeat,
