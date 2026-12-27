@@ -400,7 +400,12 @@ internal fun EditorialPosterStage(
                         maxLines = 2,
                     )
                     track.album?.takeIf(String::isNotBlank)?.let { album ->
+                        val albumNav = cp.player.app.ui.navigation.LocalAppNavigator.current
+                        val albumKey = track.albumResourceId?.toLongOrNull()?.takeIf { it > 0 }
                         CpText(
+                            modifier = if (albumKey == null) Modifier else Modifier.clickable {
+                                albumNav.push(cp.player.app.presentation.navigation.AppRoute.AlbumDetail(albumKey))
+                            },
                             text = album,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,

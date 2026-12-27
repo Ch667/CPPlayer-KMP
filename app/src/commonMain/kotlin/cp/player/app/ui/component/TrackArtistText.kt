@@ -82,7 +82,7 @@ fun TrackArtistText(
         )
         return
     }
-    if (reveal == CpTextReveal.Marquee && maxLines == 1) {
+    if (artists.size > 1 || (reveal == CpTextReveal.Marquee && maxLines == 1)) {
         // Marquee moves drawn glyphs, not pointer coordinates. Keep a stable row target
         // and let duets choose an artist instead of silently opening the first name.
         var choosingArtist by remember(track.id, artists) { mutableStateOf(false) }
@@ -104,7 +104,7 @@ fun TrackArtistText(
             CpText(
                 text = track.artist,
                 style = resolvedStyle,
-                maxLines = 1,
+                maxLines = maxLines,
                 textAlign = textAlign,
                 reveal = reveal,
                 marqueeEnabled = marqueeEnabled,

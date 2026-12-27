@@ -407,7 +407,7 @@ internal fun HomeQuickEntries(
 ) {
     val entries = rememberHomeQuickEntries(actions, dailyAvailable)
     val featured = entries.filter { it.featured }
-    val secondary = entries.filter { !it.featured }
+    val secondary = if (compact) emptyList<HomeQuickEntry>() else entries.filter { !it.featured }
     val scheme = MaterialTheme.colorScheme
     // 私人 FM 走主色、心动走第三色：与首屏舞台的 primaryContainer + tertiary 光晕同族，
     // 读起来是「每日推荐」之外的两个听法，而不是两个设置入口。

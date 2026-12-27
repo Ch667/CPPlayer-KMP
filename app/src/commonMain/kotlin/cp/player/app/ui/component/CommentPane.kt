@@ -630,23 +630,27 @@ private fun CommentBody(
 
 @Composable
 private fun CommentText(comment: Comment, replyPrefix: String) {
-    ProvideCpTextFullDisplay {
-        val target = comment.replyToNickname
-        val body = MaterialTheme.colorScheme.onSurface
-        if (target.isNullOrBlank()) {
-            CpText(comment.content, style = MaterialTheme.typography.bodyMedium, color = body)
-            return@ProvideCpTextFullDisplay
-        }
-        val quote = MaterialTheme.colorScheme.primary
-        CpText(
-            buildAnnotatedString {
+    val expanded = androidx.compose.runtime.remember(comment) { androidx.compose.runtime.mutableStateOf(false) }
+    val overflow = androidx.compose.runtime.remember(comment) { androidx.compose.runtime.mutableStateOf(false) }
+    val quote = MaterialTheme.colorScheme.primary
+    androidx.compose.material3.Text(
+        text = buildAnnotatedString {
+            if (!comment.replyToNickname.isNullOrBlank()) {
                 withStyle(SpanStyle(color = quote, fontWeight = FontWeight.Medium)) { append(replyPrefix) }
                 append("  ")
-                append(comment.content)
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = body,
-        )
+            }
+            append(comment.content)
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = if (expanded.value) Int.MAX_VALUE else 3,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded.value) overflow.value = it.hasVisualOverflow },
+    )
+    if (overflow.value || expanded.value) {
+        androidx.compose.material3.TextButton(onClick = { expanded.value = !expanded.value }) {
+            CpText(if (expanded.value) "收起" else "展开")
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 name: Garmin Android Release
 on:
   push:
-    branches: [garmin-seek-test]
+    branches: [garmin-ui1]
   workflow_dispatch:
 permissions:
   contents: read

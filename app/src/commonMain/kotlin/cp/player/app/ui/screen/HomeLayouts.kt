@@ -287,8 +287,6 @@ internal fun MobileHomeLayout(
         state.newSongs.isNotEmpty() || state.newSongsLoading,
     ) {
         buildList {
-            add("hero")
-            if (state.dailySongs.isNotEmpty()) add("daily")
             add("quick_explore")
             if (annualBannerReport != null) add("annual_recap")
             if (state.visiblePlaylists.isNotEmpty() || state.playlistSourceLoading) {
@@ -336,33 +334,6 @@ internal fun MobileHomeLayout(
         ),
         verticalArrangement = Arrangement.spacedBy(CpSpacing.section),
     ) {
-        // ── 首屏：整屏编辑式「为你推荐」（无卡片、无全局圆角）──
-        // 高度交给 LazyItemScope 的 `fillParentMaxHeight`：一屏排满，滚动后自然露出下面的紧凑列表。
-        item {
-            MobileEditorialHero(
-                songs = state.dailySongs,
-                actions = actions,
-                modifier = Modifier.fillMaxWidth().fillParentMaxHeight(0.92f),
-                dailyLoaded = state.dailyLoaded,
-            )
-        }
-        if (state.dailySongs.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(
-                        title = home.dailyTitle,
-                        compact = true,
-                        action = {
-                            TextButton(onClick = actions.onOpenDaily) { CpText(s.library.seeAll) }
-                        },
-                    )
-                    MobileDailyCompactList(
-                        songs = state.dailySongs,
-                        onPlayIndex = actions.onPlayDailyAt,
-                    )
-                }
-            }
-        }
         item {
             MobileQuickEntries(
                 actions = actions,

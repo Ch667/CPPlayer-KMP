@@ -242,22 +242,7 @@ internal fun AppTopBar(
         {
             CpBackButton(onClick = onBack)
         }
-    } else if (onOpenSideSheet != null) {
-        {
-            CpHoverReveal(fullText = s.navigation.musicSpace) {
-                IconButton(
-                    onClick = onOpenSideSheet,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(
-                        CpAppBarIcons.Menu,
-                        contentDescription = s.navigation.musicSpace,
-                        modifier = Modifier.size(CpIconSize.list),
-                    )
-                }
-            }
-        }
-    } else if (showAccountAction) {
+    } else if (showAccountAction && onOpenSideSheet == null) {
         {
             CpHoverReveal(fullText = s.navigation.account) {
                 IconButton(

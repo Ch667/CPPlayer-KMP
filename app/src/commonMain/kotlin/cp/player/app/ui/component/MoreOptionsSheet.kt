@@ -77,6 +77,7 @@ import cp.player.app.ui.theme.cpSheetInnerSurface
 import cp.player.app.ui.util.rememberCoverImageRequest
 import cp.player.core.music.AlbumSummary
 import cp.player.core.music.ArtistSummary
+import androidx.compose.material.icons.rounded.Album
 import cp.player.core.music.TrackSummary
 
 /** Playlist sort order shared by the playlist options sheet and screen models. */
@@ -264,6 +265,8 @@ internal fun SongOptionsSheetContent(
 ) {
     val s = cpStrings()
     val isZh = s.player.songInfo == "歌曲信息"
+    val albumNav = cp.player.app.ui.navigation.LocalAppNavigator.current
+    val selectedAlbum = trackInfo?.albumResourceId?.toLongOrNull()?.takeIf { it > 0 }
     val feedback = rememberSheetFeedback(onDismiss)
     // 弹层内部的队列/下一首动作以菜单行自身为起点抛抛物线；歌名不同就不会串到别的曲子。
     val actionSourceKey = remember(songName, artistName) {
@@ -387,6 +390,13 @@ internal fun SongOptionsSheetContent(
                                             onClick = { feedback.run(s.library.queuedToPlay, { onAddToQueue() }, true) },
                                         )
                                     )
+                                }
+                                if (selectedAlbum != null) {
+                                    add(SheetAction(label = "查看专辑", icon = Icons.Rounded.Album,
+                                        showChevron = true, onClick = {
+                                            onDismiss()
+                                            albumNav.push(cp.player.app.presentation.navigation.AppRoute.AlbumDetail(selectedAlbum))
+                                        }))
                                 }
                                 if (onAddToPlaylist != null) {
                                     add(
