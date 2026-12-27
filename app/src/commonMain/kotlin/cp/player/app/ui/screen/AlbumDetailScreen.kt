@@ -321,6 +321,16 @@ private fun AlbumDetailContent(
     val validArtistResId = detail?.artistResourceId?.takeIf { it.isNotBlank() && it != "0" }
         ?: detail?.artistId?.takeIf { it > 0L }?.toString()
     val validArtistId = detail?.artistId?.takeIf { it > 0L }
+    val creditedArtists = androidx.compose.runtime.remember(allTracks, validArtistResId) {
+        val credits = allTracks.flatMap { it.artists }.filter { it.resourceId.isNotBlank() && it.resourceId != "0" }
+        credits.groupBy { it.resourceId }.values.map { group ->
+            group.firstOrNull { !it.avatarUrl.isNullOrBlank() } ?: group.first()
+        }.sortedByDescending { it.resourceId == validArtistResId }
+    }
+    val choosingCredit = androidx.compose.runtime.remember(albumId) { androidx.compose.runtime.mutableStateOf(false) }
+    if (choosingCredit.value) cp.player.app.ui.component.ArtistChoiceSheet(creditedArtists, { choosingCredit.value = false }) { artist ->
+        navigator.push(AppRoute.UserProfile(artist.id, artist.name, artist.resourceId))
+    }
     val albumActions = detail?.let { currentDetail ->
         AlbumMenuActions(
             isFavorite = state.isFavorite,
@@ -343,7 +353,9 @@ private fun AlbumDetailContent(
             },
             onAddToQueue = if (allTracks.isNotEmpty()) queueAll else null,
             onDownload = if (allTracks.isNotEmpty()) confirmDownloadAll else null,
-            onOpenArtist = if (validArtistResId != null) {
+            onOpenArtist = if (creditedArtists.size > 1) {
+                { choosingCredit.value = true }
+            } else if (validArtistResId != null) {
                 {
                     navigator.push(
                         AppRoute.UserProfile(
