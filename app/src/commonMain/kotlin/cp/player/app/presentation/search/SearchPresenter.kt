@@ -135,29 +135,7 @@ class SearchPresenter(
         settingsProvider().putString(SEARCH_HISTORY_KEY, history.joinToString("\n"))
     }
 
-    fun loadHotSearches() {
-        hotSearchJob?.cancel()
-        val generation = ++hotSearchGeneration
-        val expectedProviderId = activeProviderProvider()?.id
-        hotSearchJob = scope.launch {
-            val hot = try {
-                hotSearchesLoader()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                emptyList()
-            }
-            coroutineContext.ensureActive()
-            if (generation != hotSearchGeneration || activeProviderProvider()?.id != expectedProviderId) {
-                return@launch
-            }
-            _state.value = _state.value.copy(
-                hotSearches = hot.ifEmpty {
-                    listOf(HotSearch("热门歌曲"), HotSearch("流行音乐"), HotSearch("古典乐"))
-                },
-            )
-        }
-    }
+    fun loadHotSearches() = Unit
 
     fun setQuery(query: String) {
         val current = _state.value

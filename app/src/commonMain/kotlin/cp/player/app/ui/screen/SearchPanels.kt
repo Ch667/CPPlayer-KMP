@@ -415,39 +415,7 @@ internal fun LazyListScope.searchDiscoveryItems(
     item { SectionHeader(title = "按风格浏览") }
     item { HomeGenreExploreCards(onSelectGenre = onSelectKeyword, compact = compactGenre) }
     item { Spacer(Modifier.height(CpSpacing.section)) }
-    if (showEmptyHotHeader || hotSearches.isNotEmpty()) {
-        item { SectionHeader(title = "热门搜索") }
-        items(hotSearches.size) { index ->
-            val hot = hotSearches[index]
-            val baseModifier = if (hotRowClipped) Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium) else Modifier.fillMaxWidth()
-            Row(
-                baseModifier
-                    .clickable { onSelectKeyword(hot.keyword) }
-                    .padding(horizontal = hotRowHorizontalPadding, vertical = hotRowVerticalPadding),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CpText(
-                    "${index + 1}",
-                    modifier = Modifier.width(28.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (index < 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Column(Modifier.weight(1f)) {
-                    CpText(hot.keyword, maxLines = 1)
-                    if (hot.description.isNotBlank()) {
-                        // 热词说明是「这个词指什么」的唯一解释（常带歌手 / 专辑 / 事件），单行会把关键部分裁掉。
-                        CpText(
-                            hot.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = hotDescriptionColor,
-                            maxLines = 2,
-                        )
-                    }
-                }
-                Icon(Icons.AutoMirrored.Filled.TrendingUp, null, tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
-            }
-        }
-    }
+
     if (showDiscoveryHint) {
         item {
             ContentState(
