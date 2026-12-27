@@ -1,5 +1,7 @@
 package cp.player.app.ui.screen
 
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -411,7 +413,7 @@ internal fun DesktopLibraryLayout(
                         top = if (compact) 22.dp else 26.dp,
                         bottom = sectionTail,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.Top,
                 ) {
                     val quickOpen = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
                     Row(
@@ -426,9 +428,11 @@ internal fun DesktopLibraryLayout(
                         )
                         Spacer(Modifier.weight(1f))
                         if (compact) {
-                            androidx.compose.material3.TextButton(onClick = { quickOpen.value = !quickOpen.value }) {
-                                CpText(if (quickOpen.value) "收起  ∧" else "展开  ∨")
-                            }
+                            DesktopLibraryActionButton(
+                                if (quickOpen.value) "收起快捷入口" else "展开快捷入口",
+                                if (quickOpen.value) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                { quickOpen.value = !quickOpen.value },
+                            )
                         }
                         if (!compact) {
                             Row(
@@ -456,8 +460,14 @@ internal fun DesktopLibraryLayout(
                             }
                         }
                     }
-                    androidx.compose.animation.AnimatedVisibility(visible = !compact || quickOpen.value) {
-                        LibraryQuickEntries(entries = quickEntries, compact = compact)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !compact || quickOpen.value,
+                        enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top, animationSpec = androidx.compose.animation.core.tween(210)),
+                        exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = androidx.compose.animation.core.tween(180)),
+                    ) {
+                        Column(Modifier.padding(top = 12.dp)) {
+                            LibraryQuickEntries(entries = quickEntries, compact = compact)
+                        }
                     }
                 }
             }
