@@ -413,6 +413,7 @@ internal fun DesktopLibraryLayout(
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    val quickOpen = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -424,6 +425,11 @@ internal fun DesktopLibraryLayout(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(Modifier.weight(1f))
+                        if (compact) {
+                            androidx.compose.material3.TextButton(onClick = { quickOpen.value = !quickOpen.value }) {
+                                CpText(if (quickOpen.value) "收起  ∧" else "展开  ∨")
+                            }
+                        }
                         if (!compact) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -450,7 +456,9 @@ internal fun DesktopLibraryLayout(
                             }
                         }
                     }
-                    LibraryQuickEntries(entries = quickEntries, compact = compact)
+                    androidx.compose.animation.AnimatedVisibility(visible = !compact || quickOpen.value) {
+                        LibraryQuickEntries(entries = quickEntries, compact = compact)
+                    }
                 }
             }
             item(key = "collection-toolbar") {
