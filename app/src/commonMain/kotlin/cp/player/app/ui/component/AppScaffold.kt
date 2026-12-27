@@ -193,16 +193,7 @@ internal fun MobileTabScaffold(
         title = { CpText(title, maxLines = 1) },
         navigationIcon = {
             CpHoverReveal(fullText = s.navigation.musicSpace) {
-                IconButton(
-                    onClick = chrome.onOpenSideSheet,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(
-                        CpAppBarIcons.Menu,
-                        contentDescription = s.navigation.musicSpace,
-                        modifier = Modifier.size(CpIconSize.list),
-                    )
-                }
+                Unit
             }
         },
         topBarActions = actions,
