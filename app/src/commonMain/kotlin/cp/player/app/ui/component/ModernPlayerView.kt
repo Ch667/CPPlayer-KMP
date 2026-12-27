@@ -185,42 +185,19 @@ fun SharedTransitionScope.ModernPlayerScreenContent(
 
     val currentTrack = state.currentTrack
     val containerSharedModifier = if (allowSharedBounds && LocalPlayerShareContainer.current) {
-        Modifier.sharedBounds(
-            sharedContentState = rememberSharedContentState("player-container"),
-            animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = CpMotion.PlayerSharedBoundsTransform,
-            zIndexInOverlay = 0f,
-        )
+        Modifier
     } else Modifier
 
     val artworkSharedModifier = if (allowSharedBounds && currentTrack != null) {
-        Modifier.sharedBounds(
-            sharedContentState = rememberSharedContentState("cover-${currentTrack.id}"),
-            animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = CpMotion.PlayerSharedBoundsTransform,
-            zIndexInOverlay = 1f,
-            clipInOverlayDuringTransition = OverlayClip(MaterialTheme.shapes.medium),
-        )
+        Modifier
     } else Modifier
 
     val titleModifier = if (allowSharedBounds && currentTrack != null) {
-        Modifier.sharedBounds(
-            sharedContentState = rememberSharedContentState("title-${currentTrack.id}"),
-            animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = CpMotion.PlayerSharedBoundsTransform,
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Fit, Alignment.CenterStart),
-            zIndexInOverlay = 1f,
-        )
+        Modifier
     } else Modifier
 
     val artistModifier = if (allowSharedBounds && currentTrack != null) {
-        Modifier.sharedBounds(
-            sharedContentState = rememberSharedContentState("artist-${currentTrack.id}"),
-            animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = CpMotion.PlayerSharedBoundsTransform,
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Fit, Alignment.CenterStart),
-            zIndexInOverlay = 1f,
-        )
+        Modifier
     } else Modifier
 
     val colorScheme = MaterialTheme.colorScheme
