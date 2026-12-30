@@ -11,6 +11,9 @@ import cp.player.core.api.LyricsSourceMode
 import cp.player.core.BackendResult
 import cp.player.core.music.TrackSummary
 import cp.player.core.music.UnifiedMusicSource
+import cp.player.core.playback.smartmix.SmartMixPlan
+import cp.player.core.playback.smartmix.SmartMixService
+import cp.player.core.playback.smartmix.SongMoodHint
 import cp.player.core.util.SettingsStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -58,10 +61,14 @@ class PlaybackControllerImpl(
     private val aiKaraokeAlignmentService: AiKaraokeAlignmentService? = null,
     private val aiLyricsTranslationService: AiLyricsTranslationService? = null,
     private val karaokeVocalEndService: KaraokeVocalEndService? = null,
+    private val smartMixService: SmartMixService? = null,
 ) : PlaybackController {
 
     private val _state = MutableStateFlow(PlaybackUiState())
     override val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    private val _smartMixPlan = MutableStateFlow<SmartMixPlan?>(null)
+    override val smartMixPlan: StateFlow<SmartMixPlan?> = _smartMixPlan.asStateFlow()
 
     override val seekFailures: kotlinx.coroutines.flow.SharedFlow<SeekFailure>
         get() = platform.seekFailures
@@ -128,6 +135,7 @@ class PlaybackControllerImpl(
     private var aiLyricsJob: Job? = null
     private var aiTranslationJob: Job? = null
     private var karaokeVocalEndJob: Job? = null
+    private var smartMixJob: Job? = null
     @Volatile private var lyricsMediaId: String? = null
 
     // ============ 收藏状态 ============
@@ -355,7 +363,11 @@ class PlaybackControllerImpl(
                 ?.let { mediaLoader.onPlatformError(it.message) } == true
             val keepRetrySpinner = ps == PlatformPlaybackState.Idle && mediaLoader.isRetryPending
             val keepBufferingOnEnd = ended && canAdvanceOnTrackEnd()
-            if (playing || ps == PlatformPlaybackState.Ready) mediaLoader.onPlatformRecovered()
+            when {
+                playing || ps == PlatformPlaybackState.Ready -> mediaLoader.onPlatformRecovered()
+                ps == PlatformPlaybackState.Buffering -> mediaLoader.onPlatformBuffering()
+                ps !is PlatformPlaybackState.Error -> mediaLoader.onPlatformNotBuffering()
+            }
             updateState {
                 it.copy(
                     isPlaying = playing,
@@ -374,11 +386,23 @@ class PlaybackControllerImpl(
         platform.positionMs.onEach { pos ->
             val currentMediaId = queueManager.currentEntry?.mediaId
             if (mediaLoader.shouldIgnoreEnginePosition(currentMediaId)) return@onEach
-            fadeController.maybeStartFadeOut(pos, currentDurationMs(), currentMediaId, mediaLoader.engineReady)
+            mediaLoader.onPlaybackProgress(pos)
+            fadeController.maybeStartFadeOut(
+                pos = pos,
+                durationMs = currentDurationMs(),
+                currentMediaId = currentMediaId,
+                engineReady = mediaLoader.engineReady,
+                onOutroTrimFinished = {
+                    if (queueManager.repeatMode != RepeatMode.ONE && canAdvanceOnTrackEnd()) {
+                        onTrackEnded()
+                    }
+                },
+            )
             updateState { current ->
+                val adjustedPos = VolumeSafetyController.applyLyricLatencyOffset(pos, lyricLatencyOffsetMs)
                 val nextIndex = PlaybackLyricsLoader.computeLyricIndex(
                     lyrics = current.lyrics,
-                    pos = pos,
+                    pos = adjustedPos,
                     hintIndex = current.activeLyricIndex,
                 )
                 if (current.positionMs == pos && current.activeLyricIndex == nextIndex) {
@@ -394,6 +418,14 @@ class PlaybackControllerImpl(
             // 换曲装载窗口里引擎上报的仍是上一首的总长，不得覆盖当前曲的时长。
             if (mediaLoader.shouldIgnoreEnginePosition(queueManager.currentEntry?.mediaId)) return@onEach
             updateState { it.copy(durationMs = dur) }
+            val existing = _smartMixPlan.value
+            if (fadeController.fadeConfig.enabled &&
+                fadeController.fadeConfig.smartMixEnabled &&
+                existing != null &&
+                existing.currentProfile.durationMs != dur
+            ) {
+                refreshSmartMixPlanInternal()
+            }
         }.launchIn(scope)
 
         platform.formatInfo.onEach { info ->
@@ -411,7 +443,10 @@ class PlaybackControllerImpl(
     private data class Quad(val playing: Boolean, val buffering: Boolean, val error: String?, val ended: Boolean)
 
     private fun computeLyricIndex(lyrics: LyricsState, pos: Long): Int =
-        PlaybackLyricsLoader.computeLyricIndex(lyrics, pos)
+        PlaybackLyricsLoader.computeLyricIndex(
+            lyrics,
+            VolumeSafetyController.applyLyricLatencyOffset(pos, lyricLatencyOffsetMs),
+        )
 
     // ============ 队列操作 ============
 
@@ -423,6 +458,7 @@ class PlaybackControllerImpl(
         if (mediaIds.isEmpty()) return false
         mediaLoader.onQueueReplaced()
         navMutex.withLock {
+            navigationSeq += 1
             queueManager.replaceQueue(mediaIds, startIndex, sourceId)
         }
         pushQueueState()
@@ -468,6 +504,7 @@ class PlaybackControllerImpl(
         if (mediaIds.isEmpty()) return
         mediaLoader.onQueueReplaced()
         navMutex.withLock {
+            navigationSeq += 1
             queueManager.replaceQueue(mediaIds, startIndex, sourceId)
         }
         lyricsMediaId = null
@@ -500,6 +537,7 @@ class PlaybackControllerImpl(
         val res = navMutex.withLock {
             val result = queueManager.removeQueueItem(index) ?: return@withLock null
             if (result.isQueueEmpty) {
+                navigationSeq += 1
                 mediaLoader.onCurrentRemoved()
                 platform.stop()
                 clearState()
@@ -516,6 +554,7 @@ class PlaybackControllerImpl(
 
     override suspend fun clearQueue() {
         navMutex.withLock {
+            navigationSeq += 1
             queueManager.cancel()
             mediaLoader.onQueueCleared()
             queueManager.clear()
@@ -536,7 +575,9 @@ class PlaybackControllerImpl(
 
     override suspend fun playAt(index: Int) {
         val ok = navMutex.withLock {
-            queueManager.playAt(index)
+            val moved = queueManager.playAt(index)
+            if (moved) navigationSeq += 1
+            moved
         }
         if (ok) playCurrent()
     }
@@ -640,6 +681,7 @@ class PlaybackControllerImpl(
         updateState { it.copy(repeatMode = mode) }
         persistPlaybackModes()
         mediaLoader.triggerPreloadNext()
+        refreshSmartMixPlanInternal()
     }
 
     override fun toggleShuffle() {
@@ -647,6 +689,7 @@ class PlaybackControllerImpl(
         updateState { it.copy(shuffleEnabled = shuffle) }
         persistPlaybackModes()
         mediaLoader.triggerPreloadNext()
+        refreshSmartMixPlanInternal()
     }
 
     // ============ 收藏 ============
@@ -940,13 +983,171 @@ class PlaybackControllerImpl(
         return "$trimmed ($tag)"
     }
 
+    override fun updateTrackMetadata(
+        mediaId: String,
+        updated: cp.player.core.music.TrackSummary,
+        overrideLyrics: String?,
+    ) {
+        val canonicalTarget = cp.player.core.music.CPMediaId.toCanonicalMediaId(mediaId)
+        val rawTarget = cp.player.core.music.CPMediaId.toRawResourceId(mediaId)
+        var anyMatched = false
+        for (entry in queueManager.entries) {
+            val entryCanonical = cp.player.core.music.CPMediaId.toCanonicalMediaId(entry.mediaId)
+            val entryRaw = cp.player.core.music.CPMediaId.toRawResourceId(entry.mediaId)
+            val matched = entry.mediaId == mediaId ||
+                entryCanonical == canonicalTarget ||
+                (rawTarget.isNotBlank() && !cp.player.core.music.CPMediaId.isLocal(entry.mediaId) && entryRaw == rawTarget)
+            if (matched) {
+                entry.summary = updated.copy(id = entry.summary?.id ?: entry.mediaId)
+                anyMatched = true
+            }
+        }
+        val currentEntry = queueManager.currentEntry
+        val currentStateTrack = _state.value.currentTrack
+        val matchesCurrent = currentEntry != null && (
+            currentEntry.mediaId == mediaId ||
+                cp.player.core.music.CPMediaId.toCanonicalMediaId(currentEntry.mediaId) == canonicalTarget ||
+                (currentStateTrack?.id == mediaId)
+            )
+        if (matchesCurrent) {
+            val applied = updated.copy(id = currentStateTrack?.id ?: currentEntry!!.mediaId)
+            val pos = _state.value.positionMs
+            val parsedLyrics = overrideLyrics?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { LyricsParser.parseText(raw) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            }
+            updateState { st ->
+                if (parsedLyrics != null) {
+                    val nextLyrics = LyricsState.Success(parsedLyrics)
+                    st.copy(
+                        currentTrack = applied,
+                        lyrics = nextLyrics,
+                        lyricsInfo = cp.player.core.model.LyricsInfo(
+                            source = "Custom",
+                            format = if (rawLooksLikeTtml(overrideLyrics)) "TTML" else "LRC",
+                            hasWordLevel = parsedLyrics.any { it.words.isNotEmpty() },
+                            hasTranslation = parsedLyrics.any { !it.translation.isNullOrBlank() },
+                            hasPhonetic = parsedLyrics.any { !it.romanization.isNullOrBlank() },
+                        ),
+                        activeLyricIndex = computeLyricIndex(nextLyrics, pos),
+                    )
+                } else {
+                    st.copy(currentTrack = applied)
+                }
+            }
+            if (parsedLyrics == null) {
+                scope.launch { refreshLyrics() }
+            }
+        }
+        if (anyMatched) {
+            pushQueueState()
+        }
+    }
+
+    private fun rawLooksLikeTtml(raw: String?): Boolean {
+        val trimmed = raw?.trimStart() ?: return false
+        return trimmed.startsWith("<tt", ignoreCase = true) || trimmed.startsWith("<?xml", ignoreCase = true)
+    }
+
     // ============ 音量 / 音效 / 释放 ============
+
+    @Volatile private var lyricLatencyOffsetMs: Int = 0
+    @Volatile private var maxSafeVolumePercent: Int = AudioOutputSettings.MAX_SAFE_VOLUME_PERCENT
+    @Volatile private var deviceMaxVolumeLimit: Float = 1.0f
+    @Volatile private var replayGainConfig: ReplayGainConfig = ReplayGainConfig()
+    @Volatile private var currentTrackReplayGain: ReplayGainTags? = null
+    @Volatile private var _activeReplayGainDb: Float = 0f
 
     override val currentVolume: Float
         get() = fadeController.userVolume
 
+    override val activeReplayGainDb: Float
+        get() = _activeReplayGainDb
+
+    override val supportsExclusiveAudio: Boolean
+        get() = platform.supportsExclusiveAudio
+
+    override val isUsbDirectActive: Boolean
+        get() = platform.isUsbDirectActive
+
+    override val isBitPerfectMixerActive: Boolean
+        get() = platform.isBitPerfectMixerActive
+
+    override val usbHardwareStatus: UsbHardwareStatus?
+        get() = platform.usbHardwareStatus
+
+    override fun setPreferredOutputDevice(deviceId: String) {
+        platform.setPreferredOutputDevice(deviceId)
+    }
+
+    override fun setLyricLatencyOffsetMs(offsetMs: Int) {
+        val clamped = offsetMs.coerceIn(
+            AudioOutputSettings.MIN_LYRIC_LATENCY_OFFSET_MS,
+            AudioOutputSettings.MAX_LYRIC_LATENCY_OFFSET_MS,
+        )
+        lyricLatencyOffsetMs = clamped
+        updateState { current ->
+            val adjusted = VolumeSafetyController.applyLyricLatencyOffset(current.positionMs, clamped)
+            current.copy(activeLyricIndex = PlaybackLyricsLoader.computeLyricIndex(current.lyrics, adjusted))
+        }
+    }
+
+    override fun setReplayGainConfig(config: ReplayGainConfig) {
+        replayGainConfig = config
+        recomputeReplayGain()
+    }
+
+    override fun setCurrentTrackReplayGain(tags: ReplayGainTags?) {
+        currentTrackReplayGain = tags
+        recomputeReplayGain()
+    }
+
+    private fun recomputeReplayGain() {
+        val result = ReplayGainCalculator.compute(
+            mode = replayGainConfig.mode,
+            tags = currentTrackReplayGain,
+            preampDb = replayGainConfig.preampDb,
+            fallbackDb = replayGainConfig.fallbackDb,
+            preventClipping = replayGainConfig.preventClipping,
+            isShuffle = queueManager.shuffleEnabled,
+        )
+        _activeReplayGainDb = result.appliedGainDb
+        fadeController.setOutputGainMultiplier(result.linearMultiplier)
+    }
+
+    override fun setMaxSafeVolumePercent(percent: Int) {
+        maxSafeVolumePercent = percent.coerceIn(
+            AudioOutputSettings.MIN_SAFE_VOLUME_PERCENT,
+            AudioOutputSettings.MAX_SAFE_VOLUME_PERCENT,
+        )
+        val clamped = VolumeSafetyController.clampVolume(
+            fadeController.userVolume,
+            maxSafeVolumePercent,
+            deviceMaxVolumeLimit,
+        )
+        if (clamped < fadeController.userVolume) {
+            setVolume(clamped)
+        }
+    }
+
+    override fun setDeviceMaxVolumeLimit(limit: Float) {
+        deviceMaxVolumeLimit = limit.takeIf { it.isFinite() }?.coerceIn(0.1f, 1.0f) ?: 1.0f
+        val clamped = VolumeSafetyController.clampVolume(
+            fadeController.userVolume,
+            maxSafeVolumePercent,
+            deviceMaxVolumeLimit,
+        )
+        if (clamped < fadeController.userVolume) {
+            setVolume(clamped)
+        }
+    }
+
+    override fun applyVolumeRamp(durationMs: Long) {
+        fadeController.applyVolumeRamp(durationMs)
+    }
+
     override fun setVolume(volume: Float) {
-        val v = fadeController.setUserVolume(volume)
+        val safe = VolumeSafetyController.clampVolume(volume, maxSafeVolumePercent, deviceMaxVolumeLimit)
+        val v = fadeController.setUserVolume(safe)
         updateState { it.copy(volume = v) }
     }
 
@@ -957,19 +1158,111 @@ class PlaybackControllerImpl(
         get() = platform.supportsPlaybackSpeed
 
     override fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.25f, 4.0f)
+        val clamped = speed.coerceIn(PlaybackTempoPitchConfig.MIN_SPEED, PlaybackTempoPitchConfig.MAX_SPEED)
         platform.setPlaybackSpeed(clamped)
         // 只写用户设定的值；不支持的平台能力位为 false，UI 根本不会调到，
         // 所以这里不需要「引擎是否真的接受」的回读。
         updateState { it.copy(playbackSpeed = clamped) }
     }
 
+    override val supportsPlaybackPitch: Boolean
+        get() = platform.supportsPlaybackPitch
+
+    override fun setPlaybackPitch(pitch: Float) {
+        val clamped = pitch.coerceIn(PlaybackTempoPitchConfig.MIN_PITCH, PlaybackTempoPitchConfig.MAX_PITCH)
+        platform.setPlaybackPitch(clamped)
+        updateState { it.copy(playbackPitch = clamped) }
+    }
+
     override fun setFade(config: FadeConfig) {
         fadeController.setFade(config)
+        refreshSmartMixPlanInternal()
     }
 
     override fun fadeConfiguration(): FadeConfig =
         fadeController.fadeConfig
+
+    override fun setSmartMixMoodHintProvider(provider: (mediaId: String) -> SongMoodHint?) {
+        smartMixService?.moodHintProvider = provider
+        refreshSmartMixPlanInternal()
+    }
+
+    override fun refreshSmartMixPlan() {
+        refreshSmartMixPlanInternal()
+    }
+
+    private fun refreshSmartMixPlanInternal() {
+        smartMixJob?.cancel()
+        smartMixJob = null
+        val service = smartMixService
+        val cfg = fadeController.fadeConfig
+        if (service == null || !cfg.enabled || !cfg.smartMixEnabled || queueManager.repeatMode == RepeatMode.ONE) {
+            _smartMixPlan.value = null
+            fadeController.setSmartMixPlan(null)
+            return
+        }
+        val currentEntry = queueManager.currentEntry ?: run {
+            _smartMixPlan.value = null
+            fadeController.setSmartMixPlan(null)
+            return
+        }
+        val nextIndex = queueManager.computeNext(autoAdvance = true)
+        val nextEntry = nextIndex?.takeIf { it != queueManager.currentIndex }?.let { queueManager.getEntry(it) }
+        if (nextEntry == null) {
+            _smartMixPlan.value = null
+            fadeController.setSmartMixPlan(null)
+            return
+        }
+        val curDuration = currentDurationMs() ?: currentEntry.summary?.durationMs ?: 0L
+        val nextDuration = nextEntry.summary?.durationMs ?: 0L
+        val immediatePlan = service.planTransition(
+            currentMediaId = currentEntry.mediaId,
+            currentSummary = currentEntry.summary,
+            currentDurationMs = curDuration,
+            nextMediaId = nextEntry.mediaId,
+            nextSummary = nextEntry.summary,
+            nextDurationMs = nextDuration,
+            userConfig = cfg,
+        )
+        _smartMixPlan.value = immediatePlan
+        fadeController.setSmartMixPlan(immediatePlan)
+
+        val needAnalyzeCurrent = service.getCachedPcmProfile(currentEntry.mediaId) == null
+        val needAnalyzeNext = service.getCachedPcmProfile(nextEntry.mediaId) == null
+        if (!needAnalyzeCurrent && !needAnalyzeNext) return
+
+        val curId = currentEntry.mediaId
+        val nextId = nextEntry.mediaId
+        val curSummary = currentEntry.summary
+        val nextSummary = nextEntry.summary
+        val seqAtLaunch = navigationSeq
+        smartMixJob = scope.launch {
+            var updated = false
+            if (needAnalyzeCurrent) {
+                val analyzed = service.analyzeIfLocal(curId, curSummary, curDuration)
+                if (analyzed != null) updated = true
+            }
+            if (needAnalyzeNext) {
+                val analyzed = service.analyzeIfLocal(nextId, nextSummary, nextDuration)
+                if (analyzed != null) updated = true
+            }
+            if (!updated) return@launch
+            if (navigationSeq != seqAtLaunch) return@launch
+            if (!fadeController.fadeConfig.enabled || !fadeController.fadeConfig.smartMixEnabled) return@launch
+            if (queueManager.currentEntry?.mediaId != curId) return@launch
+            val refined = service.planTransition(
+                currentMediaId = curId,
+                currentSummary = curSummary,
+                currentDurationMs = currentDurationMs() ?: curDuration,
+                nextMediaId = nextId,
+                nextSummary = nextSummary,
+                nextDurationMs = nextDuration,
+                userConfig = fadeController.fadeConfig,
+            )
+            _smartMixPlan.value = refined
+            fadeController.setSmartMixPlan(refined)
+        }
+    }
 
     override val isSmartKaraokeLrcEnabled: Boolean
         get() = lyricsLoader.smartKaraokeLrcEnabled
@@ -1017,6 +1310,7 @@ class PlaybackControllerImpl(
         aiLyricsJob?.cancel()
         aiTranslationJob?.cancel()
         karaokeVocalEndJob?.cancel()
+        smartMixJob?.cancel()
         mediaLoader.cancelAll()
         sleepTimerJob?.cancel()
         favoritesManager.cancel()
@@ -1058,13 +1352,15 @@ class PlaybackControllerImpl(
             mediaLoader.onNativeTrackStarted(mediaId, entry.summary)
             val errAfterTransition = platform.state.value as? PlatformPlaybackState.Error
             val retryingAfterTransition = errAfterTransition?.let { mediaLoader.onPlatformError(it.message) } == true
+            val isEngineBuffering = !retryingAfterTransition && platform.state.value == PlatformPlaybackState.Buffering
+            if (isEngineBuffering) mediaLoader.onPlatformBuffering()
             pushQueueState()
             updateState {
                 it.copy(
                     currentTrack = entry.summary,
                     durationMs = entry.summary?.durationMs?.takeIf { duration -> duration > 0L } ?: 0L,
                     positionMs = 0L,
-                    isBuffering = retryingAfterTransition,
+                    isBuffering = retryingAfterTransition || isEngineBuffering,
                     error = if (retryingAfterTransition) null else errAfterTransition?.message,
                 )
             }
@@ -1117,7 +1413,7 @@ class PlaybackControllerImpl(
                     }
                     if (stale) return@launch
                     val target = next
-                    if (target == null) {
+                    if (target == null || queueManager.currentEntry == null) {
                         scrobbler.cancel()
                         scrobbler.resetCounts()
                         updateState { it.copy(isPlaying = false, isBuffering = false, positionMs = 0L) }
@@ -1201,6 +1497,7 @@ class PlaybackControllerImpl(
             )
         }
         persistSession()
+        refreshSmartMixPlanInternal()
     }
 
     private fun clearState() {
@@ -1208,6 +1505,10 @@ class PlaybackControllerImpl(
         scrobbler.cancel()
         scrobbler.resetCounts()
         lyricsMediaId = null
+        smartMixJob?.cancel()
+        smartMixJob = null
+        _smartMixPlan.value = null
+        fadeController.setSmartMixPlan(null)
         updateState {
             it.copy(
                 currentTrack = null,

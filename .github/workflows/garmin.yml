@@ -22,9 +22,9 @@ jobs:
         shell: bash
         env:
           FLICK_VIP_PUBLIC_KEY: 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4BG2gE91zdgMsFJ2pqkM4Adot546djDbs7z1FkPPDe7o+fAO/0puwawCGFy65nsUfUVHuUDrk+EGF2jIQnCQpXdoSACt/k5jaUJ5eEZ3Ezf6bzMnucFklUvCcTQltMwQVcuc+vEjE1wiuAyRYqNMPvMdtAcUyOeDMhQEvZKcVfvWbiWbP7esfuNnmLDvNeMpPvWUJmhaw/iTx/Upm/JHmeuwL/0WsNvSiKzpijAb97Jcgx+9dZqS4TH5HHUNeGb8ZFa0I3qmGlJep4Q4joyFlIpylnFX0I1SrgJrkwmlMYo4L0FUMmcA02fbhoONsbciMTCyyPnrbYR7fkr7wLxzjwkRN95hQkAtxQM0nk6iQgqAOJmnRfGh+gl3TxXAkKnYWGB7rMYafutoF3j6vvLH4ogxN1Iofgz4yN20a5bm+1ow534PIKxohcHslhrCzLK+T/c6qSg615V+ahpUgIiFI9vqnCYHSHktAweXH+fy4xkf76/k7iLTUObrJAJMl/j9AgMBAAE='
-          FLICK_ENGINE_TAG: 'flick-native-20261221-spectrum'
-          FLICK_SHA: 'dc101843a8d14941fd5a866607f29bb1ee7a649ec1fcd8d46b0b5edc6e1ccb80'
-          VERSION: '2.12.0'
+          FLICK_ENGINE_TAG: 'flick-native-20261227-apilevel7'
+          FLICK_SHA: '1c45c7b832f9f991f3eb475d9ad228ae0ac57b5706b8628ee79847f20fdf18ee'
+          VERSION: '2.16.1'
         run: |
           set -euo pipefail
           exec 2> >(tee errors.txt >&2)

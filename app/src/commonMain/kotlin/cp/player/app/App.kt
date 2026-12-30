@@ -40,6 +40,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.navigationBars
@@ -57,6 +61,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isBackPressed
 import androidx.compose.ui.input.pointer.isForwardPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.layout.onSizeChanged
@@ -64,10 +70,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import cp.player.app.ui.navigation.AppNavKey
+import cp.player.app.ui.theme.visibleBottomInset
 import cp.player.app.ui.navigation.CpNavDisplay
 import cp.player.app.ui.navigation.CpNavStack
 import cp.player.app.ui.navigation.PageMotion
-import cp.player.app.ui.navigation.ProvideAppNavigator
 import cp.player.app.ui.navigation.createAppEntryProvider
 import cp.player.app.ui.navigation.rememberCpNavStack
 import cp.player.app.ui.anim.CoverFlightHost
@@ -75,7 +81,10 @@ import cp.player.app.ui.anim.ParabolicFlightHost
 import cp.player.app.presentation.navigation.AppRoute
 import cp.player.app.ui.component.CpTitleBarHeight
 import cp.player.app.ui.component.LocalCustomInterfaceBackgroundActive
+import cp.player.app.ui.component.LandscapePlaybackGutter
+import cp.player.app.ui.component.LandscapePlaybackMargin
 import cp.player.app.ui.component.MiniPlayer
+import cp.player.app.ui.component.useLandscapePlaybackToolbar
 import cp.player.app.ui.component.ProvideIsExpanded
 import cp.player.app.ui.component.cpCustomInterfaceBackground
 import cp.player.app.ui.component.rememberCustomBackgroundFor
@@ -135,7 +144,9 @@ fun App(
         AppModel.syncPlaybackQuality()
         AppModel.syncAudioEffect()
         AppModel.syncFade()
+        AppModel.syncPlaybackSpeedAndPitch()
         AppModel.syncFlickEngineToggles()
+        AppModel.syncAudioOutput()
         AppModel.syncSmartKaraokeLrc()
         AppModel.restoreLocalServer()
         AppModel.restoreLyricPush()
@@ -237,11 +248,12 @@ fun App(
                 AppState.startDestination(initialized, state, onboardingDone)
             }
             val start = remember(startDestination, s) {
+                val vid = cp.player.app.ui.navigation.nextAppNavVisitId()
                 when (startDestination) {
-                    AppStartDestination.Loading -> AppNavKey.Startup(s.common.initializingBackend)
-                    AppStartDestination.Onboarding -> AppNavKey.Route(AppRoute.Onboarding())
-                    AppStartDestination.Main -> AppNavKey.Route(AppRoute.Main)
-                    is AppStartDestination.Error -> AppNavKey.BackendError(startDestination.message)
+                    AppStartDestination.Loading -> AppNavKey.Startup(s.common.initializingBackend, visitId = vid)
+                    AppStartDestination.Onboarding -> AppNavKey.Route(AppRoute.Onboarding(), visitId = vid)
+                    AppStartDestination.Main -> AppNavKey.Route(AppRoute.Main, visitId = vid)
+                    is AppStartDestination.Error -> AppNavKey.BackendError(startDestination.message, visitId = vid)
                 }
             }
             AppModel.ensureAnchorStoreConfigured()
@@ -274,7 +286,10 @@ fun App(
                         else -> current::class == start::class
                     }
                     if (!sameRootKind ||
-                        (startDestination is AppStartDestination.Error && current != start)
+                        (startDestination is AppStartDestination.Error &&
+                            current is AppNavKey.BackendError &&
+                            start is AppNavKey.BackendError &&
+                            current.message != start.message)
                     ) {
                         navigator.replaceAll(start)
                     }
@@ -637,6 +652,14 @@ fun App(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
+                                                // 播放页覆盖期间保留后台路由的滚动状态，但不再向读屏提供两套控件。
+                                                .then(
+                                                    if (playerOverlayVisible) {
+                                                        Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
                                                 .graphicsLayer {
                                                     val coverage = if (desktopPlayerMotion) 0f else overlayCoverageState.floatValue
                                                     val scale = 1f - 0.06f * coverage
@@ -869,6 +892,7 @@ private fun GlobalMiniPlayerHost(
     val expanded = cp.player.app.ui.component.LocalIsExpanded.current
     val isTablet = cp.player.app.ui.component.isTabletLayout()
     val desktopChrome = cp.player.app.ui.component.LocalWindowChromeActive.current
+    val sideToolbar = !desktopChrome && useLandscapePlaybackToolbar()
     val miniPlayerFloating by AppModel.miniPlayerFloatingFlow.collectAsState()
     // 贴边迷你播放器只对全宽贴边底栏成立；悬浮胶囊底栏下它必须转成悬浮卡片（见
     // `resolveMiniPlayerPresentation` 的 `bottomBarStyle` 参数）—— 这里先把「形态偏好」
@@ -898,28 +922,23 @@ private fun GlobalMiniPlayerHost(
     // 「底栏在不在」读 `isBottomBarShown`（窄屏 + 栈顶是主壳层），不能用根栈判据 ——
     // NAV3 之后根栈顶恒为 `MainScreen`，二级页盖上来时它照样为真。
     val bottomBarOnScreenForTail = cp.player.app.ui.util.DesktopShell.isBottomBarShown
-    val floatingNavBarBaseDp = if (bottomBarCompactHost) {
-        cp.player.app.ui.theme.BOTTOM_BAR_COMPACT_HEIGHT_DP.dp
-    } else {
-        cp.player.app.ui.theme.BOTTOM_BAR_HEIGHT_DP.dp
+    val measuredBarBody = cp.player.app.ui.util.DesktopShell.bottomBarBodyHeightPx
+    val floatingNavBarBaseDp = when {
+        measuredBarBody > 0 -> with(density) { measuredBarBody.toDp() }
+        bottomBarCompactHost -> cp.player.app.ui.theme.BOTTOM_BAR_COMPACT_HEIGHT_DP.dp
+        else -> cp.player.app.ui.theme.BOTTOM_BAR_HEIGHT_DP.dp
     }
-    val clampedNavInsetForTail = navigationBarInset.coerceIn(
-        0.dp,
-        cp.player.app.ui.theme.MAX_BOTTOM_BAR_SYSTEM_INSET_DP.dp,
-    )
     // 悬浮底栏模式下，内容区不再用 Scaffold 的 bottom padding 裁短视口（内容真正从悬浮胶囊下方滚过）；
     // 因此尾留白要把「悬浮底栏本体 + 悬空间隙 + 12dp 呼吸间距」一并算进去，保证即使没有播歌也能滚到底。
     val floatingNavClearance = if (
         bottomBarOnScreenForTail && !isTablet && !expanded && !isFullWidthBarHost
     ) {
-        floatingNavBarBaseDp +
-            clampedNavInsetForTail +
-            cp.player.app.ui.theme.FLOATING_BOTTOM_BAR_GAP_DP.dp +
-            12.dp
+        floatingNavBarBaseDp + bottomBarStyleHost.visibleBottomInset(navigationBarInset, 0f) + 12.dp
     } else {
         0.dp
     }
     val targetTailSpace = when {
+        sideToolbar -> floatingNavClearance
         !show || !hasTrack || barHeightPx <= 0 -> floatingNavClearance
         isDesktopDocked -> 0.dp
         desktopPlayerMotion && playerTransition.targetState -> 0.dp
@@ -959,7 +978,10 @@ private fun GlobalMiniPlayerHost(
                     DockedDesktopSceneContainer(
                         dockedDesktopVisible = dockedDesktopVisible,
                         barHeightPx = barHeightPx,
-                        modifier = sceneModifier,
+                        // 矮横屏把操作留在内容区外侧，设置列表和搜索栏都能完整点按。
+                        modifier = if (sideToolbar && show && hasTrack) {
+                            sceneModifier.padding(end = LandscapePlaybackGutter)
+                        } else sceneModifier,
                         pageContent = pageContent,
                     )
                 }
@@ -980,7 +1002,14 @@ private fun GlobalMiniPlayerHost(
                                 desktopPlayerMotion = desktopPlayerMotion,
                                 onClick = onClick,
                                 onBarHeight = { barHeightPx = it },
-                                modifier = Modifier.align(if (isTablet) Alignment.BottomEnd else Alignment.BottomCenter),
+                                sideToolbar = sideToolbar,
+                                modifier = Modifier.align(
+                                    when {
+                                        sideToolbar -> Alignment.CenterEnd
+                                        isTablet -> Alignment.BottomEnd
+                                        else -> Alignment.BottomCenter
+                                    },
+                                ),
                             )
                             overlayContent()
                         }
@@ -1049,6 +1078,7 @@ private fun DockedDesktopSceneContainer(
 @Composable
 private fun SharedTransitionScope.GlobalMiniPlayerBarOverlay(
     show: Boolean,
+    sideToolbar: Boolean,
     expanded: Boolean,
     isTablet: Boolean,
     desktopChrome: Boolean,
@@ -1110,7 +1140,7 @@ private fun SharedTransitionScope.GlobalMiniPlayerBarOverlay(
         bottomBarCollapseRaw >= 0f -> bottomBarCollapseRaw.coerceIn(0f, 1f)
         else -> 0f
     }
-    // 「底栏在屏上」的动画量（push/pop 时 1↔0）：底栏退出时槽位跟着收（见 `AppNavigationBar`），
+    // 「底栏在屏上」的动画量（push/pop 时 1↔0）：底栏退出时槽位跟着收（见 `DestinationBar`），
     // 小播放器的间隙必须也乘这个量，否则返回主屏时会「先跳到全高、再等底栏浮上来」。
     val navBarPresence by animateFloatAsState(
         targetValue = if (bottomBarShown) 1f else 0f,
@@ -1119,26 +1149,14 @@ private fun SharedTransitionScope.GlobalMiniPlayerBarOverlay(
     )
     val isBottomBarShowing = bottomBarShown && !isTablet &&
         (if (bottomBarVisiblePx >= 0f) barVisibleDp > 36.dp else true)
-    // 新底栏槽位**只量本体高**（间隙只画在本体内边距里）。迷你播放器落点公式：
-    //   悬浮卡底边距屏底 = 本体可见高 + 视觉间隙 + 12dp（与本体顶边留白）
-    //   全宽底栏视觉间隙为 0，上式自然退化为「本体可见高 + 12dp」。
-    // 视觉间隙与底栏本体 `visualBottomGap` 同值推导（系统 inset + 8dp；桌面 inset=0 时 8dp），
-    // 不另存状态、也不再把间隙算进槽位 —— 那正是之前白色空带的来源。
-    val floatingBarExtraGap = if (isFullWidthBar) {
-        0.dp
-    } else {
-        val inset = navigationBarInset.coerceIn(0.dp, cp.player.app.ui.theme.MAX_BOTTOM_BAR_SYSTEM_INSET_DP.dp)
-        inset + cp.player.app.ui.theme.FLOATING_BOTTOM_BAR_GAP_DP.dp
-    }
-    // 悬浮底栏下贴边偏好已在宿主 (`effectiveFloating`) 与 `MiniPlayer`
-    // (`resolveMiniPlayerPresentation`) 两层转成悬浮卡片，落点走下面这条悬浮公式；
-    // 全宽底栏下贴边偏好仍走 `MobileDocked` 无缝几何（`dockedBarDpWithInset` 以下）。
+    // 采用和 DestinationBar 相同的底部安全区，避免全宽底栏半收起时迷你播放器压到导航。
+    val floatingBarExtraGap = bottomBarStyle.visibleBottomInset(navigationBarInset, bottomBarCollapse)
     val floatingTargetBottomGap = when {
         isTablet -> maxOf(12.dp, navigationBarInset + 12.dp)
         expanded -> 12.dp
         // 底栏真的在屏上时才按它的可见高抬升；二级页没有底栏，落点直接贴到窗口底。
         bottomBarShown -> maxOf(
-            (barVisibleDp + floatingBarExtraGap * (1f - bottomBarCollapse)) * navBarPresence.coerceIn(0f, 1f) + 12.dp,
+            (barVisibleDp + floatingBarExtraGap) * navBarPresence.coerceIn(0f, 1f) + 12.dp,
             navigationBarInset + 8.dp,
         )
         else -> navigationBarInset + 8.dp
@@ -1159,18 +1177,13 @@ private fun SharedTransitionScope.GlobalMiniPlayerBarOverlay(
         label = "miniPlayerFloatingProgress",
     )
     val clampedFloatingProgress = floatingProgress.coerceIn(0f, 1f)
-    val dockedBarDp = if (bottomBarVisiblePx >= 0f) {
-        with(density) { bottomBarVisiblePx.toDp() }
-    } else {
-        fallbackBodyDp + navigationBarInset
-    }
     // 贴边融合形态（MobileDocked，仅 FULL_WIDTH 底栏）：卡片底边与导航本体底边重合。
     // 本体下缘距屏底 = inset（全宽样式视觉间隙为 0），故不再叠 `floatingBarExtraGap`；
     // `computeMobileDockedBottomGeometry` 的减法按「本体可见高 + inset」口径成立。
     val dockedBarDpWithInset = if (isFullWidthBar) {
-        (dockedBarDp + navigationBarInset).coerceAtLeast(0.dp)
+        (barVisibleDp + navigationBarInset).coerceAtLeast(0.dp)
     } else {
-        dockedBarDp
+        barVisibleDp
     }
     val (mobileDockedGap, mobileDockedInnerInset) = cp.player.app.ui.component.computeMobileDockedBottomGeometry(
         barVisibleDp = dockedBarDpWithInset,
@@ -1193,6 +1206,7 @@ private fun SharedTransitionScope.GlobalMiniPlayerBarOverlay(
 
     GlobalMiniPlayerBar(
         show = show,
+        sideToolbar = sideToolbar,
         isDockedToBottomBar = isBottomBarShowing,
         isFloating = effectiveFloating,
         dockedBottomInset = safeDockedInnerBottomInset,
@@ -1204,8 +1218,15 @@ private fun SharedTransitionScope.GlobalMiniPlayerBarOverlay(
         desktopPlayerMotion = desktopPlayerMotion,
         onClick = onClick,
         onBarHeight = onBarHeight,
-        modifier = modifier.padding(
-            start = sidebarInset.coerceAtLeast(0.dp),
+        modifier = if (sideToolbar) {
+            modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
+                .padding(horizontal = LandscapePlaybackMargin, vertical = 4.dp)
+        } else modifier.padding(
+            // 导航轨已由 M3 自身动画驱动，跟随实测宽度，避免二次缓动遮住侧栏。
+            start = if (isTablet) {
+                with(density) { cp.player.app.ui.util.DesktopShell.tabletRailWidthPx.toDp() }
+            } else sidebarInset.coerceAtLeast(0.dp),
             end = if (isTablet) navigationBarEndInset else 0.dp,
             bottom = safeBottomGap,
         ),
@@ -1222,6 +1243,7 @@ private fun SharedTransitionScope.GlobalMiniPlayerBarOverlay(
 @Composable
 private fun SharedTransitionScope.GlobalMiniPlayerBar(
     show: Boolean,
+    sideToolbar: Boolean,
     isDockedToBottomBar: Boolean,
     isFloating: Boolean,
     dockedBottomInset: Dp,
@@ -1277,7 +1299,8 @@ private fun SharedTransitionScope.GlobalMiniPlayerBar(
                     onTogglePlay = AppModel.playback::togglePlayPause,
                     onSkipPrev = AppModel.playback::skipPrevious,
                     onSkipNext = AppModel.playback::skipNext,
-                    modifier = Modifier.onSizeChanged { onBarHeight(it.height) },
+                    sideToolbar = sideToolbar,
+                    modifier = if (sideToolbar) Modifier else Modifier.onSizeChanged { onBarHeight(it.height) },
                 )
             }
         }
@@ -1320,6 +1343,8 @@ internal fun AppTheme(content: @Composable () -> Unit) {
         cp.player.app.ui.theme.resolveFixedSeedColor(fixedColorPresetId)
     }
     val pureBlack by AppModel.pureBlackFlow.collectAsState()
+    val smoothCorners by AppModel.smoothCornersFlow.collectAsState()
+    val desktopContextMenuLarge by AppModel.desktopContextMenuLargeFlow.collectAsState()
     val paletteStyle by AppModel.paletteStyleFlow.collectAsState()
     val coverSeed by AppModel.coverSeedFlow.collectAsState()
     val wallpaperSeed by AppModel.wallpaperSeedFlow.collectAsState()
@@ -1341,13 +1366,15 @@ internal fun AppTheme(content: @Composable () -> Unit) {
         customBackgroundSeed = customBgInterfaceSeed,
         fontRoundness = fontRoundness,
         fontFaceEnabled = fontFaceEnabled,
+        smoothCorners = smoothCorners,
         // 触觉执行器必须在内容**之前**提供：它依赖 LocalView，而 LocalView 要在
         // setContent 的组合树里才拿得到宿主 View。放在主题内层可以保证
         // Navigator / 各 Screen 都在作用域内。
         content = {
             androidx.compose.runtime.CompositionLocalProvider(
                 cp.player.app.ui.feedback.LocalCpHaptics provides
-                    cp.player.app.ui.feedback.rememberPlatformHaptics()
+                    cp.player.app.ui.feedback.rememberPlatformHaptics(),
+                cp.player.app.ui.component.LocalDesktopContextMenuLarge provides desktopContextMenuLarge,
             ) {
                 cp.player.app.i18n.ProvideCpStrings(appLanguage) {
                     content()

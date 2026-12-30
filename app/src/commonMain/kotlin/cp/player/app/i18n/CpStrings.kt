@@ -431,6 +431,8 @@ interface AppearanceStrings {
 
     val pureBlack: String
     val pureBlackNote: String
+    val smoothCorners: String
+    val smoothCornersNote: String
     val autoHideBottomBar: String
     val autoHideBottomBarNote: String
     val bottomBarStyle: String
@@ -547,6 +549,8 @@ interface AppearanceStrings {
     val songSwipeActionsNote: String
     val playlistDoubleClickToPlay: String
     val playlistDoubleClickToPlayNote: String
+    val desktopContextMenuLarge: String
+    val desktopContextMenuLargeNote: String
 
     val fontRoundness: String
     val fontRoundnessNote: String
@@ -889,6 +893,21 @@ interface PlaybackStrings {
     val fadeDurationNote: String
     /** 时长滑杆的当前值标签（如「3.0 秒」）。含数字 ⇒ 必须是函数（语序不同）。 */
     fun fadeDurationSeconds(seconds: String): String
+    val smartMixToggle: String get() = "Smart Mix (Auto)"
+    val smartMixNote: String get() = "Dynamically adjust crossfade timing, curve, and cue points based on mood, BPM, and intro/outro energy"
+    val crossfadeEnhancedToggle: String get() = "Enhanced blend DSP"
+    val crossfadeEnhancedNote: String get() = "Combine equal-power curve stitching, multiband bass-swap, filter sweep, reverb tail, and dynamic ducking"
+    val fadeDurationSmartNote: String get() = "Preferred baseline length; Smart Mix adjusts automatically per track pair"
+    val mixCurveTitle: String get() = "Transition curve"
+    val mixCurveNote: String get() = "Shape of volume blending between tracks"
+    val mixCurveAuto: String get() = "Auto (Smart)"
+    val mixCurveEqualPower: String get() = "Equal Power"
+    val mixCurveLinear: String get() = "Linear"
+    val mixCurveSqrt: String get() = "Square Root"
+    val mixCurveSCurve: String get() = "S-Curve"
+    val smartMixPlanIdle: String get() = "Play a queue with a next track to preview Smart Mix timing."
+    val smartMixSourcePcm: String get() = "Audio PCM"
+    val smartMixSourceMeta: String get() = "Metadata estimate"
 
     val sectionBackground: String
     val batteryWhitelist: String
@@ -1239,6 +1258,10 @@ interface AudioEffectStrings {
     val loudnessContourEnabled: String
     val loudnessContourNote: String
     val loudnessContourPercent: String
+    val loudnessContourDynamic: String get() = "Dynamic volume tracking"
+    val loudnessContourDynamicNote: String get() = "Automatically boosts low/high shelves as volume drops and relaxes toward flat at full volume"
+    val loudnessContourFadeAware: String get() = "Follow fades & crossfades"
+    val loudnessContourFadeAwareNote: String get() = "Apply equal-loudness compensation smoothly during fade-in, fade-out, and crossfades"
     val dynamicEqEnabled: String
     val dynamicEqNote: String
     val dynamicEqIntensity: String
@@ -1720,6 +1743,18 @@ interface PlayerStrings {
     val lyricOffsetReset: String
     val lyricOffsetHint: String
 
+    // —— 播放倍速与变调 ——
+    val playbackSpeed: String
+    val playbackSpeedTitle: String
+    val playbackSpeedNote: String
+    val playbackPitch: String
+    val playbackPitchReset: String
+    val playbackPreservePitch: String
+    val playbackPreservePitchNote: String
+    val playbackPitchUnsupported: String
+    val playbackSpeedUnsupported: String
+    fun playbackPitchSemitonesLabel(semitones: String): String
+
     // —— 「更多」弹层（播放页） ——
     val exploreSimilar: String
     val exploreSimilarNote: String
@@ -2033,14 +2068,14 @@ interface LibraryStrings {
     val shuffle: String
     val add: String
 
-    // —— 曲目列表壳（TrackListShell）——
+    // —— 曲目搜索与操作 ——
     val searchFieldHint: String
     val trackSearchHint: String
     val trackSearchClear: String
     val trackSearchClose: String
     fun trackSearchResultCount(count: Int): String
 
-    /** 曲目壳的「添加」次级动作（不是新建歌单）。 */
+    /** 向现有歌单添加曲目。 */
     val trackAdd: String
 }
 
@@ -2497,6 +2532,87 @@ interface EngineStrings {
 
     val sectionCredits: String
     val creditsNote: String
+
+    // ===== 信号路径诊断（Signal Path） =====
+    val sectionSignalPath: String
+    val signalPathBitPerfect: String
+    val signalPathLosslessDirect: String
+    val signalPathEnhancedDsp: String
+    val signalPathResampled: String
+    val signalPathBtHiRes: String
+    val signalPathBtLossy: String
+    val signalPathSharedMixer: String
+    val signalPathUnknown: String
+    val signalPathSourceLabel: String
+    val signalPathOutputLabel: String
+    val signalPathBtCodecLabel: String
+    val signalPathDspLabel: String
+    val signalPathDspBypass: String
+    val signalPathUsbClockVerified: String
+    val signalPathUsbClockUnverified: String
+    fun signalPathPeakWarning(peakDb: String, recDb: String): String
+
+    // ===== 首选输出设备（Preferred Device） =====
+    val sectionPreferredDevice: String
+    val preferredDeviceFollowSystem: String
+    val preferredDeviceFollowSystemNote: String
+    val preferredDeviceRefresh: String
+    val preferredDeviceEmpty: String
+    val preferredDeviceActiveBadge: String
+    val preferredDeviceSelectedBadge: String
+    val preferredDeviceDesktopNote: String
+    fun preferredDeviceBattery(percent: Int): String
+
+    // ===== 按设备音频档案（Per-Device Profile） =====
+    val sectionDeviceProfiles: String
+    val deviceProfileAutoApplyTitle: String
+    val deviceProfileAutoApplyNote: String
+    val deviceProfileSaveCurrentTitle: String
+    val deviceProfileSaveCurrentNote: String
+    val deviceProfileApplySuggestedTitle: String
+    val deviceProfileApplySuggestedNote: String
+    val deviceProfileDeleteAction: String
+    val deviceProfileBypassBadge: String
+    val deviceProfileEmpty: String
+    fun deviceProfileMeta(limitPct: Int, offsetMs: Int): String
+
+    // ===== 蓝牙耳机与音箱策略 =====
+    val sectionBluetooth: String
+    val btPauseOnDisconnectTitle: String
+    val btPauseOnDisconnectNote: String
+    val btFallbackMuteTitle: String
+    val btFallbackMuteNote: String
+    val btAutoResumeTitle: String
+    val btAutoResumeNote: String
+    val btAvoidExclusiveTitle: String
+    val btAvoidExclusiveNote: String
+    val btKeepAliveTitle: String
+    val btKeepAliveNote: String
+    val lyricLatencyOffsetTitle: String
+    val lyricLatencyOffsetNote: String
+
+    // ===== 音量安全与 ReplayGain 2.0 =====
+    val sectionVolumeSafety: String
+    val volumeRampOnSwitchTitle: String
+    val volumeRampOnSwitchNote: String
+    val maxSafeVolumeTitle: String
+    val maxSafeVolumeNote: String
+    val sectionReplayGain: String
+    val replayGainModeTitle: String
+    val replayGainOff: String
+    val replayGainTrack: String
+    val replayGainAlbum: String
+    val replayGainAuto: String
+    val replayGainPreampTitle: String
+    val replayGainFallbackTitle: String
+    val replayGainPreventClipTitle: String
+    val replayGainPreventClipNote: String
+    val replayGainNote: String
+
+    // ===== 前级自动防削顶 =====
+    val preampClipWarningTitle: String
+    fun preampAutoSafeAction(db: String): String
+    fun preampHeadroomOk(boostDb: String): String
 }
 
 /**
@@ -2516,7 +2632,34 @@ interface HealthStrings {
     val tabProbe: String
     val tabMethods: String
     val tabLogs: String
+    val tabRuntimeLogs: String
     val tabStatus: String
+
+    val runtimeLogsTitle: String
+    fun runtimeLogsCount(shown: Int, total: Int): String
+    val runtimeLogsSearchPlaceholder: String
+    val runtimeLogsEmpty: String
+    val runtimeLogsNoMatch: String
+    val runtimeLogsPause: String
+    val runtimeLogsResume: String
+    val runtimeLogsPausedHint: String
+    val runtimeLogsCopy: String
+    val runtimeLogsCopied: String
+    val runtimeLogsClearTitle: String
+    fun runtimeLogsClearMessage(count: Int): String
+    val runtimeLogsNewestFirst: String
+    val runtimeLogsOldestFirst: String
+    val runtimeLogsLevelAll: String
+    val runtimeLogsCatAll: String
+    val runtimeLogsCatFlick: String
+    val runtimeLogsCatUsb: String
+    val runtimeLogsCatAudio: String
+    val runtimeLogsCatPlayback: String
+    val runtimeLogsCatProvider: String
+    val runtimeLogsCatNetwork: String
+    val runtimeLogsCatApp: String
+    val runtimeLogsDetailLabel: String
+    val openRuntimeLogsAction: String
 
     val diagnosticTitle: String
     val diagnosticSubtitle: String

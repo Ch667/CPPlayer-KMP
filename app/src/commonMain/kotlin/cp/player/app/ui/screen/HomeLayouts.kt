@@ -34,7 +34,7 @@ import cp.player.app.AppModel
 import cp.player.app.i18n.cpStrings
 import cp.player.app.recent.isRecentTrackPlayable
 import cp.player.app.ui.component.ContentState
-import cp.player.app.ui.component.CpLoadingIndicator
+import cp.player.app.ui.component.CpContainedLoadingIndicator
 import cp.player.app.ui.component.CpSpacing
 import cp.player.app.ui.component.CpText
 import cp.player.app.ui.component.LazyScrollColumn
@@ -49,6 +49,7 @@ import cp.player.app.ui.component.desktopScrollbarGutter
 import cp.player.app.ui.component.rememberSmartLazyListState
 import cp.player.app.ui.component.rememberSmartScrollState
 import cp.player.app.ui.component.rememberTrackMenuActions
+import cp.player.app.ui.component.uniqueLazyKeys
 import cp.player.app.ui.model.HomeUiState
 import cp.player.core.insights.AnnualReportData
 import cp.player.core.music.TrackSummary
@@ -219,8 +220,6 @@ internal fun DesktopHomeLayout(
                     // 会被读成背景错位。排行榜板 / 轨道 / 轮播全都直接落在页面底色上，这里同理。
                     HomeSectionCard(
                         title = home.newSongsTitle,
-                        subtitle = home.newSongsSubtitle,
-                        contained = false,
                         modifier = Modifier.onGloballyPositioned { coords ->
                             sectionOffsets["new_songs"] = coords.positionInParent().y.toInt()
                         },
@@ -287,8 +286,6 @@ internal fun MobileHomeLayout(
         state.newSongs.isNotEmpty() || state.newSongsLoading,
     ) {
         buildList {
-            add("hero")
-            if (state.dailySongs.isNotEmpty()) add("daily")
             add("quick_explore")
             if (annualBannerReport != null) add("annual_recap")
             if (state.visiblePlaylists.isNotEmpty() || state.playlistSourceLoading) {
@@ -336,33 +333,6 @@ internal fun MobileHomeLayout(
         ),
         verticalArrangement = Arrangement.spacedBy(CpSpacing.section),
     ) {
-        // ── 首屏：整屏编辑式「为你推荐」（无卡片、无全局圆角）──
-        // 高度交给 LazyItemScope 的 `fillParentMaxHeight`：一屏排满，滚动后自然露出下面的紧凑列表。
-        item {
-            MobileEditorialHero(
-                songs = state.dailySongs,
-                actions = actions,
-                modifier = Modifier.fillMaxWidth().fillParentMaxHeight(0.92f),
-                dailyLoaded = state.dailyLoaded,
-            )
-        }
-        if (state.dailySongs.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(
-                        title = home.dailyTitle,
-                        compact = true,
-                        action = {
-                            TextButton(onClick = actions.onOpenDaily) { CpText(s.library.seeAll) }
-                        },
-                    )
-                    MobileDailyCompactList(
-                        songs = state.dailySongs,
-                        onPlayIndex = actions.onPlayDailyAt,
-                    )
-                }
-            }
-        }
         item {
             MobileQuickEntries(
                 actions = actions,
@@ -406,12 +376,14 @@ internal fun MobileHomeLayout(
                     val mobilePlaylists = remember(state.visiblePlaylists) {
                         state.visiblePlaylists.take(20)
                     }
+                    val mobilePlaylistKeys = uniqueLazyKeys(mobilePlaylists) { "playlist:${it.resourceId}:${it.id}" }
                     LazyScrollRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(
-                            mobilePlaylists,
+                            mobilePlaylists.size,
                             // 与 LibraryScreen 一致：resourceId 可能为空/重复，拼上 id 才唯一。
-                            key = { playlist -> "playlist:${playlist.resourceId}:${playlist.id}" },
-                        ) { playlist ->
+                            key = { mobilePlaylistKeys[it] },
+                        ) { index ->
+                            val playlist = mobilePlaylists[index]
                             PlaylistCoverCard(
                                 playlist = playlist,
                                 onClick = { actions.onOpenPlaylist(playlist) },
@@ -469,8 +441,10 @@ internal fun MobileHomeLayout(
         if (state.rankings.isNotEmpty()) {
             item { SectionHeader(title = home.rankingTitle, compact = true) }
             item {
+                val rankingKeys = uniqueLazyKeys(state.rankings) { it.resourceId }
                 LazyScrollRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(state.rankings, key = { it.resourceId }) { ranking ->
+                    items(state.rankings.size, key = { rankingKeys[it] }) { index ->
+                        val ranking = state.rankings[index]
                         RankingTile(
                             ranking = ranking,
                             onClick = { actions.onOpenRanking(ranking) },
@@ -484,8 +458,11 @@ internal fun MobileHomeLayout(
         if (state.newAlbums.isNotEmpty()) {
             item { SectionHeader(title = home.newAlbumsTitle, compact = true) }
             item {
+                val albumList = state.newAlbums.take(12)
+                val albumKeys = uniqueLazyKeys(albumList) { it.resourceId }
                 LazyScrollRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(state.newAlbums.take(12), key = { it.resourceId }) { album ->
+                    items(albumList.size, key = { albumKeys[it] }) { index ->
+                        val album = albumList[index]
                         CoverTile(
                             coverUrl = album.coverUrl,
                             title = album.name,
@@ -502,8 +479,11 @@ internal fun MobileHomeLayout(
         if (state.hotArtists.isNotEmpty()) {
             item { SectionHeader(title = home.hotArtistsTitle, compact = true) }
             item {
+                val artistList = state.hotArtists.take(12)
+                val artistKeys = uniqueLazyKeys(artistList) { it.resourceId }
                 LazyScrollRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(state.hotArtists.take(12), key = { it.resourceId }) { artist ->
+                    items(artistList.size, key = { artistKeys[it] }) { index ->
+                        val artist = artistList[index]
                         ArtistTile(
                             artist = artist,
                             onClick = { actions.onOpenArtist(artist) },
@@ -572,7 +552,7 @@ internal fun MobileHomeLayout(
 @Composable
 private fun HomeLoadingBox() {
     Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-        CpLoadingIndicator(Modifier.size(32.dp))
+        CpContainedLoadingIndicator()
     }
 }
 

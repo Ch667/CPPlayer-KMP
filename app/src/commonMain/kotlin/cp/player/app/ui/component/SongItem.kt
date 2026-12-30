@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -68,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,6 +124,7 @@ private fun matchesTrackId(candidateId: String?, targetId: String): Boolean {
  * [selectionMode] 为 true 时以 Checkbox 替代封面、隐藏 MoreVert，用于多选场景。
  * 在 Android 与平板界面下（非桌面端）且全局开关开启时，支持向右滑动「下一首播放」、向左滑动「添加到队列」。
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SongItem(
     track: TrackSummary,
@@ -187,7 +190,13 @@ fun SongItem(
     val isCurrent = activeState.first
     val isActivelyPlaying = activeState.second
 
-    val effectiveContextMenu = contextMenuOverride ?: actions?.let { songContextMenuItems(it) }
+    var editMetadataTarget by remember(track.id) { mutableStateOf<TrackSummary?>(null) }
+    val resolvedActions = remember(actions, track) {
+        actions?.let {
+            if (it.onEditMetadata != null) it else it.copy(onEditMetadata = { editMetadataTarget = track })
+        }
+    }
+    val effectiveContextMenu = contextMenuOverride ?: resolvedActions?.let { songContextMenuItems(it) }
     val hasContextMenu = !effectiveContextMenu.isNullOrEmpty()
     val showMoreButton = !selectionMode && (onOptionsClick != null || hasContextMenu)
     val useMobileSongOptionsSheet = !LocalWindowChromeActive.current &&
@@ -232,7 +241,7 @@ fun SongItem(
         animationSpec = CpMotion.spatial(),
         label = "songCoverCornerMorph",
     )
-    val coverShape = remember(coverCorner) { RoundedCornerShape(coverCorner) }
+    val coverShape = cp.player.app.ui.theme.rememberCpCornerShape(coverCorner)
 
     // 起点按「行实例 + track.id」绑定：同一首歌在多个列表同时出现时互不覆盖；
     // 列表项原地复用换歌时同步刷新 sourceKey 并清理旧曲注册，避免闭包持有失效 key。
@@ -276,6 +285,13 @@ fun SongItem(
     }
 
     val hoverEnabled = LocalWindowChromeActive.current
+    val density = LocalDensity.current
+    val largeText = density.fontScale >= 1.3f
+    // 用实际行宽判断桌面悬停按钮是否放得下。窄详情栏仍可从更多菜单执行全部操作。
+    val hoverMinWidth = with(density) {
+        (420.dp + (if (showIndex) 40.dp else 0.dp) + (if (largeText) 72.dp else 0.dp)).roundToPx()
+    }
+    var hasHoverRoom by remember { mutableStateOf(false) }
     val hoverInteraction = remember { MutableInteractionSource() }
     val isHovered by hoverInteraction.collectIsHoveredAsState()
 
@@ -288,7 +304,12 @@ fun SongItem(
             onDoubleClick = onDoubleClick,
             onModifiedClick = onModifiedClick,
             showFocusBorder = isFocused && !isSelected,
-            modifier = if (hoverEnabled) rowModifier.hoverable(hoverInteraction) else rowModifier,
+            modifier = if (hoverEnabled) {
+                rowModifier.hoverable(hoverInteraction).onSizeChanged { hasHoverRoom = it.width >= hoverMinWidth }
+            } else {
+                rowModifier
+            },
+            contentPadding = PaddingValues(start = if (largeText) 12.dp else 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             emphasized = isCurrent,
             swiping = swiping,
             containerColor = animatedContainerColor,
@@ -340,7 +361,7 @@ fun SongItem(
                             if (isCurrent) {
                                 CpPlayingEqualizer(
                                     isPlaying = isActivelyPlaying,
-                                    modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
                                 )
                             }
                             if (hoverEnabled && (coverPlayAction != null || !isCurrent)) {
@@ -378,7 +399,7 @@ fun SongItem(
                         text = track.name,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
+                        maxLines = if (largeText) 2 else 1,
                         color = rowPrimaryTextColor,
                         emphasized = isCurrent,
                         modifier = Modifier.weight(1f, fill = false),
@@ -461,7 +482,7 @@ fun SongItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (hoverEnabled && !selectionMode && actions != null) {
+                if (hoverEnabled && !selectionMode && actions != null && (hasHoverRoom || !hasContextMenu)) {
                     AnimatedVisibility(
                         visible = isHovered,
                         enter = fadeIn(CpMotion.effectsFast()),
@@ -559,11 +580,17 @@ fun SongItem(
                             )
                         }
                     }
-                    if (songSheetExpanded && actions != null) {
+                    if (songSheetExpanded && resolvedActions != null) {
                         SongOptionsSheet(
                             track = track,
-                            actions = actions,
+                            actions = resolvedActions,
                             onDismiss = { songSheetExpanded = false },
+                        )
+                    }
+                    editMetadataTarget?.let { target ->
+                        SongMetadataEditorDialog(
+                            track = AppModel.trackMetadata.applyTo(target),
+                            onDismiss = { editMetadataTarget = null },
                         )
                     }
                 }
@@ -672,8 +699,13 @@ private fun SwipeableSongRow(
     val extraPx = with(density) { SongSwipeOvershootDp.toPx() }
     val currentOffset = offsetX.value
     val isVisualActive = isDragging || abs(currentOffset) > 0.5f
-    val slotShape = remember(index, total) {
-        legacySegmentShape(index.coerceAtLeast(0), total.coerceAtLeast(1))
+    val smoothCorners = cp.player.app.ui.theme.LocalSmoothCornersEnabled.current
+    val slotShape = remember(index, total, smoothCorners) {
+        legacySegmentShape(
+            index.coerceAtLeast(0),
+            total.coerceAtLeast(1),
+            smooth = smoothCorners,
+        )
     }
 
     val gestureModifier = Modifier.pointerInput(trackId, thresholdPx, extraPx) {

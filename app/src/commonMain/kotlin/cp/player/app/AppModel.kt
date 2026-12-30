@@ -61,6 +61,7 @@ import cp.player.core.music.TrackSummary
 import cp.player.core.playback.AndroidAudioFocusConfig
 import cp.player.core.playback.AudioEffectCapabilities
 import cp.player.core.playback.AudioEffectConfig
+import cp.player.core.playback.PlaybackTempoPitchConfig
 import cp.player.core.playback.AutoPlayCustomType
 import cp.player.core.playback.AutoPlayMode
 import cp.player.core.playback.EqualizerViewMode
@@ -346,6 +347,7 @@ object AppModel {
             currentVersionName = AppVersion.versionName,
         )
         _initialized.value = true
+        trackMetadata.attachLyricoListener()
         NowPlayingWidgetCoordinator.start()
     }
 
@@ -372,6 +374,20 @@ object AppModel {
 
     private val playbackPrefs by lazy {
         AppPlaybackPrefsStore(::settings, ::backend, modelScope, ::activeProvider, ::musicRepository) { toMediaId(it) }
+    }
+
+    private val audioOutput by lazy {
+        AppAudioOutputStore(
+            settingsProvider = ::settings,
+            backendProvider = ::backend,
+            scope = modelScope,
+            audioEffectProvider = { playbackPrefs.audioEffect() },
+            applyAudioEffect = { playbackPrefs.setAudioEffect(it) },
+            isAndroidExclusiveActive = {
+                cp.player.core.license.VipLicenseManager.isVipActive &&
+                    playbackPrefs.audioEnginePref.read() == cp.player.core.playback.PlaybackSessionSettings.ENGINE_FLICK_HIRES
+            },
+        )
     }
 
     private val connectivity by lazy {
@@ -473,6 +489,14 @@ object AppModel {
     val pureBlackFlow: StateFlow<Boolean> get() = appearance.pureBlackPref.flow
     fun pureBlack(): Boolean = appearance.pureBlackPref.read()
     fun setPureBlack(enabled: Boolean) = appearance.pureBlackPref.set(enabled)
+
+    val smoothCornersFlow: StateFlow<Boolean> get() = appearance.smoothCornersPref.flow
+    fun smoothCorners(): Boolean = appearance.smoothCornersPref.read()
+    fun setSmoothCorners(enabled: Boolean) = appearance.smoothCornersPref.set(enabled)
+
+    val desktopContextMenuLargeFlow: StateFlow<Boolean> get() = appearance.desktopContextMenuLargePref.flow
+    fun desktopContextMenuLarge(): Boolean = appearance.desktopContextMenuLargePref.read()
+    fun setDesktopContextMenuLarge(enabled: Boolean) = appearance.desktopContextMenuLargePref.set(enabled)
 
     val fluidBackgroundFlow: StateFlow<Boolean> get() = appearance.fluidBackgroundPref.flow
     fun fluidBackground(): Boolean = appearance.fluidBackgroundPref.read()
@@ -623,6 +647,53 @@ object AppModel {
     fun setUsbHardwareMute(enabled: Boolean) = playbackPrefs.setUsbHardwareMute(enabled)
     fun syncFlickEngineToggles() = playbackPrefs.syncFlickEngineToggles()
 
+    // ---- 输出设备（Preferred Device）、蓝牙策略、设备档案、ReplayGain 与信号路径 ----
+
+    val outputDevicesFlow: StateFlow<List<cp.player.core.playback.AudioOutputDevice>>
+        get() = audioOutput.devicesFlow
+    val activeOutputDeviceFlow: StateFlow<cp.player.core.playback.AudioOutputDevice?>
+        get() = audioOutput.activeDeviceFlow
+    val bluetoothCodecFlow: StateFlow<cp.player.core.playback.BluetoothCodecInfo?>
+        get() = audioOutput.bluetoothCodecFlow
+    val preferredOutputDeviceIdFlow: StateFlow<String>
+        get() = audioOutput.preferredDeviceIdFlow
+    val deviceProfilesFlow: StateFlow<List<cp.player.core.playback.AudioDeviceProfile>>
+        get() = audioOutput.profilesFlow
+    val btAutoResumeFlow: StateFlow<Boolean> get() = audioOutput.btAutoResumeFlow
+    val btPauseOnDisconnectFlow: StateFlow<Boolean> get() = audioOutput.btPauseOnDisconnectFlow
+    val btFallbackMuteFlow: StateFlow<Boolean> get() = audioOutput.btFallbackMuteFlow
+    val btAvoidExclusiveFlow: StateFlow<Boolean> get() = audioOutput.btAvoidExclusiveFlow
+    val btKeepAliveSilenceMsFlow: StateFlow<Int> get() = audioOutput.btKeepAliveSilenceMsFlow
+    val lyricLatencyOffsetMsFlow: StateFlow<Int> get() = audioOutput.lyricLatencyOffsetMsFlow
+    val volumeRampOnSwitchFlow: StateFlow<Boolean> get() = audioOutput.volumeRampOnSwitchFlow
+    val maxSafeVolumePercentFlow: StateFlow<Int> get() = audioOutput.maxSafeVolumePercentFlow
+    val deviceProfileAutoApplyFlow: StateFlow<Boolean> get() = audioOutput.deviceProfileAutoApplyFlow
+    val replayGainConfigFlow: StateFlow<cp.player.core.playback.ReplayGainConfig>
+        get() = audioOutput.replayGainConfigFlow
+
+    fun syncAudioOutput() {
+        runCatching { audioOutput.attachPlatform(backend.platformContext) }
+    }
+    fun refreshOutputDevices() = audioOutput.refreshDevices()
+    fun setPreferredOutputDevice(deviceId: String) = audioOutput.setPreferredOutputDevice(deviceId)
+    fun setBtAutoResume(enabled: Boolean) = audioOutput.setBtAutoResume(enabled)
+    fun setBtPauseOnDisconnect(enabled: Boolean) = audioOutput.setBtPauseOnDisconnect(enabled)
+    fun setBtFallbackMute(enabled: Boolean) = audioOutput.setBtFallbackMute(enabled)
+    fun setBtAvoidExclusive(enabled: Boolean) = audioOutput.setBtAvoidExclusive(enabled)
+    fun setBtKeepAliveSilenceMs(ms: Int) = audioOutput.setBtKeepAliveSilenceMs(ms)
+    fun setLyricLatencyOffsetMs(ms: Int) = audioOutput.setLyricLatencyOffsetMs(ms)
+    fun setVolumeRampOnSwitch(enabled: Boolean) = audioOutput.setVolumeRampOnSwitch(enabled)
+    fun setMaxSafeVolumePercent(percent: Int) = audioOutput.setMaxSafeVolumePercent(percent)
+    fun setDeviceProfileAutoApply(enabled: Boolean) = audioOutput.setDeviceProfileAutoApply(enabled)
+    fun setReplayGainConfig(config: cp.player.core.playback.ReplayGainConfig) =
+        audioOutput.setReplayGainConfig(config)
+    fun saveDeviceProfile(profile: cp.player.core.playback.AudioDeviceProfile) =
+        audioOutput.saveProfile(profile)
+    fun removeDeviceProfile(deviceKey: String) = audioOutput.removeProfile(deviceKey)
+    fun captureCurrentDeviceProfile() = audioOutput.captureCurrentDeviceProfile()
+    fun applySuggestedProfileForActiveDevice() = audioOutput.applySuggestedProfileForActiveDevice()
+    fun currentSignalPath(): cp.player.core.playback.AudioSignalPath = audioOutput.currentSignalPath()
+
     val audioEffectFlow: StateFlow<AudioEffectConfig> get() = playbackPrefs.audioEffectFlow
     fun audioEffect(): AudioEffectConfig = playbackPrefs.audioEffect()
     fun audioEffectCapabilities(): AudioEffectCapabilities = playbackPrefs.audioEffectCapabilities()
@@ -644,6 +715,17 @@ object AppModel {
     fun fade(): FadeConfig = playbackPrefs.fade()
     fun setFade(config: FadeConfig) = playbackPrefs.setFade(config)
     fun syncFade() = playbackPrefs.syncFade()
+
+    val tempoPitchFlow: StateFlow<PlaybackTempoPitchConfig> get() = playbackPrefs.tempoPitchFlow
+    fun tempoPitch(): PlaybackTempoPitchConfig = playbackPrefs.tempoPitch()
+    fun supportsPlaybackSpeed(): Boolean = playbackPrefs.supportsPlaybackSpeed()
+    fun supportsPlaybackPitch(): Boolean = playbackPrefs.supportsPlaybackPitch()
+    fun setTempoPitch(config: PlaybackTempoPitchConfig) = playbackPrefs.setTempoPitch(config)
+    fun setPlaybackSpeed(speed: Float) = playbackPrefs.setPlaybackSpeed(speed)
+    fun setPlaybackPitchSemitones(semitones: Float) = playbackPrefs.setPlaybackPitchSemitones(semitones)
+    fun setPlaybackPreservePitch(preserve: Boolean) = playbackPrefs.setPlaybackPreservePitch(preserve)
+    fun resetPlaybackSpeedAndPitch() = playbackPrefs.resetPlaybackSpeedAndPitch()
+    fun syncPlaybackSpeedAndPitch() = playbackPrefs.syncPlaybackSpeedAndPitch()
 
     val qualityLevels: List<String> get() = playbackPrefs.qualityLevels
 
@@ -850,6 +932,14 @@ object AppModel {
 
     val downloads get() = backend.downloadManager
     val localMedia get() = backend.localMedia
+    val trackMetadata: TrackMetadataStore by lazy {
+        TrackMetadataStore(
+            settingsProvider = ::settings,
+            backendProvider = ::backend,
+            repositoryProvider = ::musicRepository,
+            scope = modelScope,
+        )
+    }
     val isLocalOnlyFlow: StateFlow<Boolean> get() = downloadController.isLocalOnlyFlow
     fun localPathOfMediaId(mediaId: String?): String? = downloadController.localPathOfMediaId(mediaId)
     val currentFavoriteFlow: StateFlow<Boolean> get() = downloadController.currentFavoriteFlow

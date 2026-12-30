@@ -1,25 +1,22 @@
 package cp.player.app.ui.component
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -39,9 +36,11 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cp.player.app.AppModel
 import cp.player.app.i18n.cpStrings
+import cp.player.app.platform.isAndroidPlatform
 import cp.player.app.ui.a2ui.rememberA2uiEntryEnabled
 import cp.player.app.ui.theme.CpMotion
 import cp.player.app.ui.theme.cpSheetInnerSurface
@@ -80,6 +80,7 @@ fun PlayerMoreBottomSheet(
     onSleepTimer: () -> Unit,
     onShare: () -> Unit,
     onShowInfo: () -> Unit,
+    onEditMetadata: (() -> Unit)? = null,
     onOpenSimilar: () -> Unit,
     onOpenLyricOffset: () -> Unit,
     onDislike: () -> Unit,
@@ -97,75 +98,51 @@ fun PlayerMoreBottomSheet(
     onToggleImmersiveLyrics: (() -> Unit)? = null,
     onOpenPlayerSettings: () -> Unit = {},
     onOpenAudioEffects: (() -> Unit)? = null,
+    onOpenPlaybackSpeed: (() -> Unit)? = null,
+    playbackSpeedBadge: String? = null,
 ) {
+    val content: @Composable ((() -> Unit)?) -> Unit = { onClose ->
+        PlayerMoreContent(
+            track = track,
+            isDownloaded = isDownloaded,
+            sleepAfterTrack = sleepAfterTrack,
+            sleepTimerRemainingMs = sleepTimerRemainingMs,
+            onDismiss = onDismiss,
+            onAddToPlaylist = onAddToPlaylist,
+            onDownload = onDownload,
+            onSleepTimer = onSleepTimer,
+            onShare = onShare,
+            onShowInfo = onShowInfo,
+            onEditMetadata = onEditMetadata,
+            onOpenSimilar = onOpenSimilar,
+            onOpenLyricOffset = onOpenLyricOffset,
+            onDislike = onDislike,
+            onListenTogether = onListenTogether,
+            onHandoff = onHandoff,
+            qualityLevel = qualityLevel,
+            onSelectQuality = onSelectQuality,
+            immersiveLyrics = immersiveLyrics,
+            onToggleImmersiveLyrics = onToggleImmersiveLyrics,
+            onOpenPlayerSettings = onOpenPlayerSettings,
+            onOpenAudioEffects = onOpenAudioEffects,
+            onOpenPlaybackSpeed = onOpenPlaybackSpeed,
+            playbackSpeedBadge = playbackSpeedBadge,
+            onOpenDjDesk = onOpenDjDesk,
+            onOpenLyricPoster = onOpenLyricPoster,
+            onTranslateLyricsWithAi = onTranslateLyricsWithAi,
+            lyricsTranslationBadge = lyricsTranslationBadge,
+            onOpenComments = onOpenComments,
+            onClose = onClose,
+        )
+    }
     if (LocalWindowChromeActive.current) {
-        DesktopRightSideDrawer(onDismissRequest = onDismiss, width = 420.dp) {
-            PlayerMoreContent(
-                track = track,
-                isDownloaded = isDownloaded,
-                sleepAfterTrack = sleepAfterTrack,
-                sleepTimerRemainingMs = sleepTimerRemainingMs,
-                onDismiss = onDismiss,
-                onAddToPlaylist = onAddToPlaylist,
-                onDownload = onDownload,
-                onSleepTimer = onSleepTimer,
-                onShare = onShare,
-                onShowInfo = onShowInfo,
-                onOpenSimilar = onOpenSimilar,
-                onOpenLyricOffset = onOpenLyricOffset,
-                onDislike = onDislike,
-                onListenTogether = onListenTogether,
-                onHandoff = onHandoff,
-                qualityLevel = qualityLevel,
-                onSelectQuality = onSelectQuality,
-                immersiveLyrics = immersiveLyrics,
-                onToggleImmersiveLyrics = onToggleImmersiveLyrics,
-                onOpenPlayerSettings = onOpenPlayerSettings,
-                onOpenAudioEffects = onOpenAudioEffects,
-                onOpenDjDesk = onOpenDjDesk,
-                onOpenLyricPoster = onOpenLyricPoster,
-                onTranslateLyricsWithAi = onTranslateLyricsWithAi,
-                lyricsTranslationBadge = lyricsTranslationBadge,
-                onOpenComments = onOpenComments,
-                onClose = onDismiss,
-            )
-        }
+        DesktopRightSideDrawer(onDismissRequest = onDismiss) { content(onDismiss) }
     } else {
         LegacyModalBottomSheet(
             onDismissRequest = onDismiss,
             bottomPadding = 12.dp,
             skipPartiallyExpanded = true,
-        ) {
-            PlayerMoreContent(
-                track = track,
-                isDownloaded = isDownloaded,
-                sleepAfterTrack = sleepAfterTrack,
-                sleepTimerRemainingMs = sleepTimerRemainingMs,
-                onDismiss = onDismiss,
-                onAddToPlaylist = onAddToPlaylist,
-                onDownload = onDownload,
-                onSleepTimer = onSleepTimer,
-                onShare = onShare,
-                onShowInfo = onShowInfo,
-                onOpenSimilar = onOpenSimilar,
-                onOpenLyricOffset = onOpenLyricOffset,
-                onDislike = onDislike,
-                onListenTogether = onListenTogether,
-                onHandoff = onHandoff,
-                qualityLevel = qualityLevel,
-                onSelectQuality = onSelectQuality,
-                immersiveLyrics = immersiveLyrics,
-                onToggleImmersiveLyrics = onToggleImmersiveLyrics,
-                onOpenPlayerSettings = onOpenPlayerSettings,
-                onOpenAudioEffects = onOpenAudioEffects,
-                onOpenDjDesk = onOpenDjDesk,
-                onOpenLyricPoster = onOpenLyricPoster,
-                onTranslateLyricsWithAi = onTranslateLyricsWithAi,
-                lyricsTranslationBadge = lyricsTranslationBadge,
-                onOpenComments = onOpenComments,
-                onClose = null,
-            )
-        }
+        ) { content(null) }
     }
 }
 
@@ -187,6 +164,7 @@ fun PlayerMoreContent(
     onSleepTimer: () -> Unit,
     onShare: () -> Unit,
     onShowInfo: () -> Unit,
+    onEditMetadata: (() -> Unit)? = null,
     onOpenSimilar: () -> Unit,
     onOpenLyricOffset: () -> Unit,
     onDislike: () -> Unit,
@@ -203,10 +181,13 @@ fun PlayerMoreContent(
     onToggleImmersiveLyrics: (() -> Unit)? = null,
     onOpenPlayerSettings: () -> Unit = {},
     onOpenAudioEffects: (() -> Unit)? = null,
+    onOpenPlaybackSpeed: (() -> Unit)? = null,
+    playbackSpeedBadge: String? = null,
     onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val s = cpStrings()
+    val metrics = rememberMoreSheetMetrics()
     val isZh = s.player.songInfo == "歌曲信息"
     val colors = MaterialTheme.colorScheme
     val feedback = rememberSheetFeedback(onDismiss)
@@ -329,6 +310,11 @@ fun PlayerMoreContent(
                                 onClick = {
                                     if (!selected) onSelectQuality(candidate.targetQuality)
                                 },
+                                modifier = Modifier.heightIn(min = metrics.rowMinHeight),
+                                contentPadding = PaddingValues(
+                                    horizontal = metrics.rowHorizontalPadding,
+                                    vertical = metrics.rowVerticalPadding,
+                                ),
                                 emphasized = selected,
                                 containerColor = if (selected) colors.primaryContainer else cpSheetInnerSurface(),
                                 leadingContent = {
@@ -336,13 +322,13 @@ fun PlayerMoreContent(
                                         imageVector = Icons.Rounded.GraphicEq,
                                         contentDescription = null,
                                         tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(metrics.rowIconSize),
                                     )
                                 },
                                 headlineContent = {
                                     CpText(
                                         text = optionLabel,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = if (metrics.large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (selected) colors.onPrimaryContainer else colors.onSurface,
                                         maxLines = 1,
@@ -380,20 +366,22 @@ fun PlayerMoreContent(
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // 1. 等宽三键连通快捷栏（外圆 20dp 与下方分段卡严丝合缝对齐）
-                        PlayerMoreConnectedQuickBar(
-                            items = listOf(
-                                PlayerMoreQuickAction(
-                                    label = s.player.addToPlaylist,
-                                    icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                                    emphasized = false,
-                                    onClick = { feedback.run(s.player.addToPlaylist, { onAddToPlaylist() }, true) },
-                                ),
-                                PlayerMoreQuickAction(
-                                    label = if (isDownloaded) s.player.downloaded else s.player.download,
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // 1. 统一大圆角矩形纯图标快捷操作区：左侧 2/5 添加到歌单（主色）+ 右侧 3/5 平分下载与相似歌曲
+                        SheetQuickActionRow(
+                            primaryAction = SheetQuickAction(
+                                contentDescription = s.player.addToPlaylist,
+                                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                iconSize = 32.dp,
+                                primary = true,
+                                onClick = { feedback.run(s.player.addToPlaylist, { onAddToPlaylist() }, true) },
+                            ),
+                            secondaryActions = listOf(
+                                SheetQuickAction(
+                                    contentDescription = if (isDownloaded) s.player.downloaded else s.player.download,
                                     icon = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                                    emphasized = isDownloaded,
+                                    iconSize = 28.dp,
+                                    highlighted = isDownloaded,
                                     onClick = {
                                         feedback.run(
                                             if (isDownloaded) s.player.downloaded else s.player.download,
@@ -402,10 +390,10 @@ fun PlayerMoreContent(
                                         )
                                     },
                                 ),
-                                PlayerMoreQuickAction(
-                                    label = s.player.similarSongs,
+                                SheetQuickAction(
+                                    contentDescription = s.player.similarSongs,
                                     icon = Icons.Filled.AutoAwesome,
-                                    emphasized = false,
+                                    iconSize = 28.dp,
                                     onClick = { feedback.run(s.player.similarSongs, { onOpenSimilar() }, true) },
                                 ),
                             ),
@@ -463,6 +451,24 @@ fun PlayerMoreContent(
                                     },
                                 ),
                             )
+                            if (onOpenPlaybackSpeed != null) {
+                                add(
+                                    MoreListEntry(
+                                        label = s.player.playbackSpeed,
+                                        badge = playbackSpeedBadge,
+                                        icon = Icons.Rounded.Speed,
+                                        highlighted = playbackSpeedBadge != null,
+                                        showChevron = true,
+                                        onClick = {
+                                            feedback.run(
+                                                playbackSpeedBadge ?: s.player.playbackSpeed,
+                                                { onOpenPlaybackSpeed() },
+                                                true,
+                                            )
+                                        },
+                                    ),
+                                )
+                            }
                             add(
                                 MoreListEntry(
                                     label = s.player.lyricOffset,
@@ -557,6 +563,17 @@ fun PlayerMoreContent(
                                     onClick = { feedback.run(s.player.songInfo, { onShowInfo() }, true) },
                                 ),
                             )
+                            if (onEditMetadata != null) {
+                                add(
+                                    MoreListEntry(
+                                        label = s.contextMenu.editSongInfo,
+                                        badge = if (isAndroidPlatform()) "Lyrico" else (if (isZh) "替换" else "Edit"),
+                                        icon = Icons.Rounded.Edit,
+                                        showChevron = true,
+                                        onClick = { feedback.run(s.contextMenu.editSongInfo, { onEditMetadata() }, true) },
+                                    ),
+                                )
+                            }
                             add(
                                 MoreListEntry(
                                     label = s.player.playerSettings,
@@ -633,6 +650,7 @@ private fun PlayerMoreSheetRow(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val metrics = rememberMoreSheetMetrics()
     val container = if (highlighted) colors.secondaryContainer else cpSheetInnerSurface()
     val ink = when {
         danger -> colors.error
@@ -648,19 +666,24 @@ private fun PlayerMoreSheetRow(
         index = index,
         total = total,
         onClick = onClick,
+        modifier = Modifier.heightIn(min = metrics.rowMinHeight),
+        contentPadding = PaddingValues(
+            horizontal = metrics.rowHorizontalPadding,
+            vertical = metrics.rowVerticalPadding,
+        ),
         containerColor = container,
         leadingContent = {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(metrics.rowIconSize),
             )
         },
         headlineContent = {
             CpText(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
+                style = if (metrics.large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
                 color = ink,
                 maxLines = 1,
@@ -696,82 +719,11 @@ private fun PlayerMoreSheetRow(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
                             tint = iconTint,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(metrics.rowTrailingIconSize),
                         )
                     }
                 }
             }
         } else null,
     )
-}
-
-private data class PlayerMoreQuickAction(
-    val label: String,
-    val icon: ImageVector,
-    val emphasized: Boolean = false,
-    val onClick: () -> Unit,
-)
-
-/**
- * M3E 连通快捷操作栏：外角 20dp 与下方分段卡片外缘对齐、内缝 6dp，按压时内角弹性舒张。
- */
-@Composable
-private fun PlayerMoreConnectedQuickBar(
-    items: List<PlayerMoreQuickAction>,
-    modifier: Modifier = Modifier,
-) {
-    if (items.isEmpty()) return
-    val colors = MaterialTheme.colorScheme
-    val outerR = 20.dp
-    val innerRest = 6.dp
-    val innerPress = 14.dp
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
-    ) {
-        items.forEachIndexed { idx, item ->
-            val interaction = remember { MutableInteractionSource() }
-            val pressed by interaction.collectIsPressedAsState()
-            val innerCorner by animateDpAsState(
-                targetValue = if (pressed) innerPress else innerRest,
-                animationSpec = CpMotion.spatialFast(),
-                label = "playerMoreQuickCorner$idx",
-            )
-            val startR = if (idx == 0) outerR else innerCorner
-            val endR = if (idx == items.lastIndex) outerR else innerCorner
-            val shape = RoundedCornerShape(
-                topStart = startR,
-                bottomStart = startR,
-                topEnd = endR,
-                bottomEnd = endR,
-            )
-            val bg = if (item.emphasized) colors.primaryContainer else cpSheetInnerSurface()
-            val ink = if (item.emphasized) colors.onPrimaryContainer else colors.onSurface
-            Surface(
-                onClick = item.onClick,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(58.dp)
-                    .cpPressScale(interaction, pressedScale = 0.96f),
-                shape = shape,
-                color = bg,
-                contentColor = ink,
-                interactionSource = interaction,
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                ) {
-                    Icon(item.icon, contentDescription = null, modifier = Modifier.size(19.dp))
-                    CpText(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
 }

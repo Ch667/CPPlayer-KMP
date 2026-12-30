@@ -273,19 +273,21 @@ private fun CommentList(
     floorColor: Color,
 ) {
     val s = cpStrings().social.comment
+    val commentKeys = remember(state.comments) { uniqueLazyKeys(state.comments) { it.id.toString() } }
     val smartScroll = rememberSmartLazyListState(
         routeKey = "comments:${model.type}:${model.id}",
         subKey = "sort:${state.sortType}",
-        itemKeys = state.comments.map { it.id.toString() },
+        itemKeys = commentKeys,
         isContentReady = !state.loading && state.comments.isNotEmpty(),
     )
     LazyScrollColumn(
         modifier = Modifier.fillMaxSize(),
         state = smartScroll.listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(state.comments, key = { it.id }) { comment ->
+        items(state.comments.size, key = { commentKeys[it] }) { index ->
+            val comment = state.comments[index]
             CommentRow(
                 comment = comment,
                 floor = state.floors[comment.id],
@@ -346,7 +348,7 @@ private fun CommentRow(
     modifier: Modifier = Modifier,
 ) {
     val isDark = LocalIsDarkTheme.current
-    val cardShape = remember { CpSmoothCornerShape(22.dp) }
+    val cardShape = cp.player.app.ui.theme.rememberCpCornerShape(22.dp)
     val resolvedBg = if (comment.isHot) {
         lerp(cardColor, MaterialTheme.colorScheme.tertiaryContainer, if (isDark) 0.16f else 0.22f)
     } else {
@@ -366,7 +368,7 @@ private fun CommentRow(
         color = resolvedBg,
         border = border,
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
             CommentBody(
                 comment = comment,
                 model = model,
@@ -414,7 +416,7 @@ private fun FloorSection(
         label = "floorChipInk",
     )
 
-    Column(Modifier.fillMaxWidth().padding(start = 48.dp, top = 10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 40.dp, top = 2.dp)) {
         Surface(
             onClick = { model.toggleFloor(comment) },
             shape = CircleShape,
@@ -449,7 +451,7 @@ private fun FloorSection(
         ) {
             if (floor != null) {
                 Surface(
-                    shape = CpSmoothCornerShape(18.dp),
+                    shape = cp.player.app.ui.theme.rememberCpCornerShape(18.dp),
                     color = floorColor,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) {
@@ -533,7 +535,7 @@ private fun CommentBody(
             model = rememberCoverImageRequest(comment.avatar, targetSizeDp = avatarSize),
             contentDescription = null,
             modifier = Modifier
-                .size(avatarSize)
+                .size(if (compact) 26.dp else 32.dp)
                 .clip(CircleShape)
                 .border(
                     width = 0.8.dp,
@@ -543,23 +545,36 @@ private fun CommentBody(
                 .let { if (onUserClick != null) it.cpBounceClickable(pressedScale = 0.92f, shape = CircleShape, onClick = onUserClick) else it },
             contentScale = ContentScale.Crop,
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                 CpText(
                     comment.user,
-                    style = if (compact) CpTextStyles.titleSmallEmphasized else MaterialTheme.typography.titleSmall,
+                    style = if (compact) CpTextStyles.titleSmallEmphasized else MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .let {
                             if (onUserClick != null) {
                                 it.clip(MaterialTheme.shapes.extraSmall).clickable(onClick = onUserClick)
                             } else it
                         },
                 )
+            val meta = listOfNotNull(
+                comment.time.takeIf { it.isNotBlank() },
+                comment.ipLocation.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (meta.isNotBlank()) {
+                CpText(
+                    meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+                }
                 if (comment.isHot) {
                     Spacer(Modifier.width(6.dp))
                     Surface(
@@ -587,42 +602,9 @@ private fun CommentBody(
                 Spacer(Modifier.width(8.dp))
                 LikeButton(comment, model, idleBg = pillColor)
             }
-            val meta = listOfNotNull(
-                comment.time.takeIf { it.isNotBlank() },
-                comment.ipLocation.takeIf { it.isNotBlank() },
-            ).joinToString(" · ")
-            if (meta.isNotBlank()) {
-                CpText(
-                    meta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(3.dp))
+            Column(Modifier.fillMaxWidth().clickable(onClickLabel = s.reply) { model.startReply(comment) }.padding(vertical = 3.dp)) {
             CommentText(comment, s.replyTo(comment.replyToNickname ?: ""))
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                onClick = { model.startReply(comment) },
-                shape = CircleShape,
-                color = pillColor,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.cpPressScale(pressedScale = 0.95f),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.Reply,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    CpText(
-                        s.reply,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
             }
         }
     }
@@ -630,23 +612,27 @@ private fun CommentBody(
 
 @Composable
 private fun CommentText(comment: Comment, replyPrefix: String) {
-    ProvideCpTextFullDisplay {
-        val target = comment.replyToNickname
-        val body = MaterialTheme.colorScheme.onSurface
-        if (target.isNullOrBlank()) {
-            CpText(comment.content, style = MaterialTheme.typography.bodyMedium, color = body)
-            return@ProvideCpTextFullDisplay
-        }
-        val quote = MaterialTheme.colorScheme.primary
-        CpText(
-            buildAnnotatedString {
+    val expanded = androidx.compose.runtime.remember(comment) { androidx.compose.runtime.mutableStateOf(false) }
+    val overflow = androidx.compose.runtime.remember(comment) { androidx.compose.runtime.mutableStateOf(false) }
+    val quote = MaterialTheme.colorScheme.primary
+    androidx.compose.material3.Text(
+        text = buildAnnotatedString {
+            if (!comment.replyToNickname.isNullOrBlank()) {
                 withStyle(SpanStyle(color = quote, fontWeight = FontWeight.Medium)) { append(replyPrefix) }
                 append("  ")
-                append(comment.content)
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = body,
-        )
+            }
+            append(comment.content)
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = if (expanded.value) Int.MAX_VALUE else 3,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded.value) overflow.value = it.hasVisualOverflow },
+    )
+    if (overflow.value || expanded.value) {
+        androidx.compose.material3.TextButton(onClick = { expanded.value = !expanded.value }) {
+            CpText(if (expanded.value) "收起" else "展开")
+        }
     }
 }
 

@@ -23,11 +23,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -66,13 +64,10 @@ import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -104,6 +99,7 @@ import cp.player.app.ui.component.CpConnectedIconAction
 import cp.player.app.ui.component.CpContextMenuItem
 import cp.player.app.ui.component.CpContextMenuSeparator
 import cp.player.app.ui.component.CpExpressiveConnectedIconCluster
+import cp.player.app.ui.component.CpExpressiveSlider
 import cp.player.app.ui.component.CpHoverReveal
 import cp.player.app.ui.component.CpHoverRevealPlacement
 import cp.player.app.ui.component.CpLoadingIndicator
@@ -111,14 +107,15 @@ import cp.player.app.ui.component.CpSeekBar
 import cp.player.app.ui.component.CpText
 import cp.player.app.ui.component.PlayerMoreSheetState
 import cp.player.app.ui.component.PlayerSheet
+import cp.player.app.ui.component.PlayerVolumeSlider
 import cp.player.app.ui.component.cpPressScale
 import cp.player.app.ui.component.miniPlayerMouseWheel
 import cp.player.app.ui.component.miniPlayerWheelVolume
+import cp.player.app.ui.component.rememberUnmuteVolume
 import cp.player.app.ui.component.triggerAiLyricsTranslation
 import cp.player.app.ui.theme.CpMotion
 import cp.player.app.ui.theme.CpTypography
 import cp.player.app.ui.theme.LocalIsDarkTheme
-import cp.player.app.ui.theme.cpNestedSurface
 import cp.player.app.ui.util.SeekAvailability
 import cp.player.app.ui.util.formatTimeMs
 import cp.player.app.ui.util.rememberCoverImageRequest
@@ -405,7 +402,7 @@ internal fun DesktopLyricsTopCluster(
         }
         CpExpressiveConnectedIconCluster(
             actions = topClusterActions,
-            buttonSize = 38.dp,
+            buttonSize = 48.dp,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(
                 alpha = if (isDark) 0.56f else 0.72f,
             ),
@@ -626,26 +623,41 @@ internal fun DesktopProgressSection(
     seekable: Boolean,
     trackKey: String,
     onSeek: (Long) -> Unit,
+    useWavy: Boolean = true,
 ) {
     // Keep the 200ms position tick inside this small subtree. The surrounding desktop
     // player owns artwork, metadata, queue and transport controls and remains skippable.
     val positionMs = positionFlow?.collectAsState(initial = initialPositionMs)?.value
         ?: state.positionMs
-    CpSeekBar(
-        positionMs = positionMs,
-        durationMs = duration,
-        onSeek = onSeek,
-        enabled = seekable,
-        waveFlowing = state.isPlaying,
-        trackKey = trackKey,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    var scrubMs by remember(trackKey, useWavy) { mutableStateOf<Long?>(null) }
+    if (useWavy) {
+        CpSeekBar(
+            positionMs = positionMs,
+            durationMs = duration,
+            onSeek = onSeek,
+            enabled = seekable,
+            waveFlowing = state.isPlaying,
+            trackKey = trackKey,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else {
+        CpExpressiveSlider(
+            positionMs = positionMs,
+            durationMs = duration,
+            onSeek = onSeek,
+            enabled = seekable,
+            trackKey = trackKey,
+            onScrubPreview = { scrubMs = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val formattedPosition = remember(positionMs / 1000) { formatTimeMs(positionMs) }
+        val shownMs = scrubMs ?: positionMs
+        val formattedPosition = remember(shownMs / 1000) { formatTimeMs(shownMs) }
         val timeStyle = CpTypography.timecode(MaterialTheme.typography.labelMedium)
         CpText(
             formattedPosition,
@@ -842,7 +854,7 @@ private fun PlayerPlayPauseButton(
     Surface(
         onClick = onClick,
         modifier = Modifier.size(size).cpPressScale(interaction, pressedScale = 0.96f),
-        shape = RoundedCornerShape(corner),
+        shape = cp.player.app.ui.theme.rememberCpCornerShape(corner),
         color = if (subtle) colors.primaryContainer else colors.primary,
         contentColor = iconColor,
         border = subtleBorder,
@@ -890,8 +902,7 @@ internal fun DesktopVolumeControl(
     modifier: Modifier = Modifier,
 ) {
     val s = cpStrings()
-    var lastNonZero by remember { mutableStateOf(if (volume > 0.05f) volume else 1f) }
-    SideEffect { if (volume > 0.05f) lastNonZero = volume }
+    val lastNonZero = rememberUnmuteVolume(volume)
     val isMuted = volume <= 0.001f
 
     // 支持鼠标滚轮微调音量，两端按钮带 Tooltip 提示。
@@ -910,22 +921,12 @@ internal fun DesktopVolumeControl(
             label = if (isMuted) s.player.unmute else s.player.mute,
             tint = if (isMuted) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurfaceVariant,
-            onClick = { if (isMuted) onVolumeChange(lastNonZero) else onVolumeChange(0f) },
+            onClick = { onVolumeChange(if (isMuted) lastNonZero else 0f) },
         )
 
         Spacer(Modifier.width(6.dp))
 
-        Slider(
-            value = volume,
-            onValueChange = onVolumeChange,
-            valueRange = 0f..1f,
-            modifier = Modifier.weight(1f),
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = cpNestedSurface(),
-            ),
-        )
+        PlayerVolumeSlider(volume, onVolumeChange, Modifier.weight(1f))
 
         Spacer(Modifier.width(6.dp))
 

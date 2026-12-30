@@ -1,8 +1,11 @@
 package cp.player.app.ui.screen
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,12 +37,14 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,27 +60,29 @@ import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import cp.player.app.AppModel
 import cp.player.app.i18n.cpStrings
 import cp.player.app.ui.anim.CoverFlight
 import cp.player.app.ui.component.CpCoverPlaceholder
 import cp.player.app.ui.component.CpPlayPauseButton
 import cp.player.app.ui.component.CpPlayingEqualizer
-import cp.player.app.ui.component.CpSmoothCornerShape
 import cp.player.app.ui.component.CpSplitButton
 import cp.player.app.ui.component.CpText
 import cp.player.app.ui.component.CpWavyProgress
 import cp.player.app.ui.component.LazyScrollRow
 import cp.player.app.ui.component.LocalWindowChromeActive
-import cp.player.app.ui.component.isTabletLayout
 import cp.player.app.ui.component.PlaylistCoverCard
 import cp.player.app.ui.component.SectionHeader
 import cp.player.app.ui.component.cpBounceClickable
-import cp.player.app.ui.component.rememberActiveProviderSupports
+import cp.player.app.ui.component.cpPressScale
+import cp.player.app.ui.component.isTabletLayout
+import cp.player.app.ui.component.rememberPressLatch
+import cp.player.app.ui.component.uniqueLazyKeys
 import cp.player.app.ui.theme.CpExpTitle
+import cp.player.app.ui.theme.CpMotion
 import cp.player.app.ui.theme.CpTypography
 import cp.player.app.ui.theme.cpCardSurface
 import cp.player.app.ui.theme.cpIsCjkScript
+import cp.player.app.ui.theme.rememberCpCornerShape
 import cp.player.app.ui.util.formatTimeMs
 import cp.player.app.ui.util.rememberCoverImageRequest
 import cp.player.core.music.AlbumSummary
@@ -83,7 +90,6 @@ import cp.player.core.music.ArtistSummary
 import cp.player.core.music.PlaylistSummary
 import cp.player.core.music.RankingSummary
 import cp.player.core.music.TrackSummary
-import cp.player.core.provider.ProviderCapability
 
 /**
  * 桌面首页的 M3E 表现力版式。
@@ -198,12 +204,11 @@ internal fun DesktopDailyHero(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (songs.isEmpty()) return
+    val lead = songs.firstOrNull() ?: return
     val scheme = MaterialTheme.colorScheme
     val container = scheme.primaryContainer
     val onContainer = scheme.onPrimaryContainer
     val glow = scheme.tertiary
-    val lead = songs.firstOrNull()
     val totalMs = songs.sumOf { it.durationMs }
     val heroHeight = if (compact) 336.dp else 400.dp
     // 封面按舞台宽度比例取宽而不是写死：桌面正方形满高贴边（宽=高），
@@ -215,7 +220,7 @@ internal fun DesktopDailyHero(
         modifier = Modifier
             .fillMaxWidth()
             .height(heroHeight)
-            .clip(CpSmoothCornerShape(if (compact) 32.dp else 40.dp))
+            .clip(cp.player.app.ui.theme.rememberCpCornerShape(if (compact) 32.dp else 40.dp))
             .background(container)
             // 右上角一团同族暖光：让整块紫面有光源方向，而不是一片平涂。
             .drawBehind {
@@ -249,16 +254,16 @@ internal fun DesktopDailyHero(
                 )
                 Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
                 CpText(
-                    text = lead?.name.orEmpty(),
-                    style = heroDisplayStyle(lead?.name.orEmpty(), compact),
+                    text = lead.name,
+                    style = heroDisplayStyle(lead.name, compact),
                     color = onContainer,
                     maxLines = 2,
                     minLines = 1,
                 )
-                if (!lead?.artist.isNullOrBlank()) {
+                if (lead.artist.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
                     CpText(
-                        text = lead?.artist.orEmpty(),
+                        text = lead.artist,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
                         color = onContainer.copy(alpha = 0.76f),
@@ -306,7 +311,7 @@ internal fun DesktopDailyHero(
                 }
                 Spacer(Modifier.weight(1f))
                 CpSplitButton(
-                    onLeadingClick = { lead?.let(actions.onPlayDailyTrack) },
+                    onLeadingClick = { actions.onPlayDailyTrack(lead) },
                     leadingContent = {
                         Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
@@ -326,7 +331,7 @@ internal fun DesktopDailyHero(
 
             // ── 右翼：满高方形封面，贴容器右边缘（不留白）──
             HeroCoverPanel(
-                songs = songs,
+                lead = lead,
                 snapshot = nowPlaying.value,
                 onTogglePlayPause = actions.onTogglePlayPause,
                 onOpenPlayer = actions.onOpenPlayer,
@@ -392,13 +397,13 @@ private fun heroDisplayStyle(text: String, compact: Boolean): androidx.compose.u
  */
 @Composable
 private fun HeroCoverPanel(
-    songs: List<TrackSummary>,
+    lead: TrackSummary,
     snapshot: NowPlayingSnapshot,
     onTogglePlayPause: () -> Unit,
     onOpenPlayer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val lead = songs.firstOrNull()
+    val s = cpStrings()
     val track = snapshot.track
     val progress = if (snapshot.durationMs > 0) {
         snapshot.positionMs.toFloat() / snapshot.durationMs
@@ -406,7 +411,7 @@ private fun HeroCoverPanel(
         0f
     }
     Box(modifier) {
-        LandingArtwork(track?.coverUrl ?: lead?.coverUrl, Modifier.fillMaxSize())
+        LandingArtwork(track?.coverUrl ?: lead.coverUrl, Modifier.fillMaxSize())
         if (track != null) {
             // 压暗只在**有字要压**的时候加：没有在播时留一层黑底渐变，
             // 会让封面看起来「下半截脏了」—— 那层渐变没有承载任何信息。
@@ -427,7 +432,7 @@ private fun HeroCoverPanel(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 CpText(
-                    text = if (snapshot.isPlaying) "正在播放" else "已暂停",
+                    text = if (snapshot.isPlaying) s.home.nowPlaying else s.home.paused,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.74f),
@@ -545,6 +550,7 @@ internal fun DesktopRecentRail(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RecentRailCard(
     track: TrackSummary,
@@ -555,10 +561,32 @@ private fun RecentRailCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val s = cpStrings()
+    val interactionSource = remember { MutableInteractionSource() }
+    val rawPressed by interactionSource.collectIsPressedAsState()
+    val latchedPressed = rememberPressLatch(rawPressed, holdMillis = 110L)
+    val cardCorner by animateDpAsState(
+        targetValue = when {
+            latchedPressed -> 14.dp
+            isCurrent -> 34.dp
+            else -> 20.dp
+        },
+        animationSpec = CpMotion.spatialFast(),
+        label = "recentRailCardCorner",
+    )
+    val coverCorner by animateDpAsState(
+        targetValue = if (isCurrent) 24.dp else 14.dp,
+        animationSpec = CpMotion.spatialFast(),
+        label = "recentRailCoverCorner",
+    )
+    val subtitleColor = if (isCurrent) scheme.onSecondaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
     Surface(
         onClick = onClick,
-        modifier = modifier.height(68.dp),
-        shape = CpSmoothCornerShape(20.dp),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .height(68.dp)
+            .cpPressScale(interactionSource, pressedScale = 0.98f),
+        shape = rememberCpCornerShape(cardCorner),
         color = if (isCurrent) scheme.secondaryContainer else cpCardSurface(),
         contentColor = if (isCurrent) scheme.onSecondaryContainer else scheme.onSurface,
     ) {
@@ -567,8 +595,8 @@ private fun RecentRailCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))) {
-                CpCoverPlaceholder(Modifier.fillMaxSize(), corner = 12.dp, animated = false)
+            Box(Modifier.size(48.dp).clip(rememberCpCornerShape(coverCorner))) {
+                CpCoverPlaceholder(Modifier.fillMaxSize(), corner = coverCorner, animated = false)
                 if (!track.coverUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = rememberCoverImageRequest(track.coverUrl, targetPx = 192),
@@ -594,24 +622,23 @@ private fun RecentRailCard(
                 CpText(
                     text = track.artist,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = subtitleColor,
                     maxLines = 1,
                 )
             }
-            Surface(
+            IconButton(
                 onClick = onOptions,
-                shape = CircleShape,
-                color = Color.Transparent,
-                modifier = Modifier.size(32.dp),
+                shapes = IconButtonDefaults.shapes(),
+                colors = IconButtonDefaults.iconButtonColors(
+                    contentColor = subtitleColor,
+                ),
+                modifier = Modifier.size(36.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Filled.MoreVert,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = s.contextMenu.moreActions,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
@@ -656,7 +683,7 @@ internal fun DesktopPlaylistStage(
                         Modifier
                             .weight(1f)
                             .height(260.dp)
-                            .clip(CpSmoothCornerShape(28.dp))
+                            .clip(cp.player.app.ui.theme.rememberCpCornerShape(28.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainer),
                     )
                 }
@@ -671,10 +698,11 @@ internal fun DesktopPlaylistStage(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(end = 4.dp),
             ) {
+                val playlistKeys = uniqueLazyKeys(playlists) { "playlist:${it.resourceId}:${it.id}" }
                 itemsIndexed(
                     playlists,
                     // 与 LibraryScreen 一致：resourceId 可能为空/重复，拼上 id 才唯一。
-                    key = { _, playlist -> "playlist:${playlist.resourceId}:${playlist.id}" },
+                    key = { index, _ -> playlistKeys[index] },
                 ) { _, playlist ->
                     PlaylistCoverCard(
                         playlist = playlist,
@@ -746,13 +774,23 @@ private fun ChartBoardTile(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val s = cpStrings()
+    val interactionSource = remember { MutableInteractionSource() }
+    val rawPressed by interactionSource.collectIsPressedAsState()
+    val latchedPressed = rememberPressLatch(rawPressed, holdMillis = 110L)
+    val tileCorner by animateDpAsState(
+        targetValue = if (latchedPressed) 18.dp else 28.dp,
+        animationSpec = CpMotion.spatialFast(),
+        label = "chartBoardTileCorner",
+    )
     Surface(
         onClick = {
             CoverFlight.openPlaylist(ranking.resourceId, ranking.coverUrl)
             onClick()
         },
-        modifier = modifier,
-        shape = CpSmoothCornerShape(28.dp),
+        interactionSource = interactionSource,
+        modifier = modifier.cpPressScale(interactionSource, pressedScale = 0.98f),
+        shape = rememberCpCornerShape(tileCorner),
         color = if (featured) scheme.surfaceContainerHigh else cpCardSurface(),
         contentColor = scheme.onSurface,
     ) {
@@ -797,7 +835,7 @@ private fun ChartBoardTile(
                 )
                 val meta = listOfNotNull(
                     ranking.updateFrequency,
-                    "${ranking.trackCount} 首",
+                    s.contextMenu.trackCount(ranking.trackCount),
                 ).joinToString(" · ")
                 CpText(
                     text = meta,
@@ -835,7 +873,8 @@ internal fun DesktopNewAlbumRail(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(end = 4.dp),
         ) {
-            itemsIndexed(albums, key = { _, album -> album.resourceId }) { _, album ->
+            val albumKeys = uniqueLazyKeys(albums) { it.resourceId }
+            itemsIndexed(albums, key = { index, _ -> albumKeys[index] }) { _, album ->
                 Column(
                     Modifier
                         .width(150.dp)
@@ -846,7 +885,7 @@ internal fun DesktopNewAlbumRail(
                         Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
-                            .clip(CpSmoothCornerShape(20.dp)),
+                            .clip(cp.player.app.ui.theme.rememberCpCornerShape(20.dp)),
                     ) {
                         CpCoverPlaceholder(Modifier.fillMaxSize(), corner = 20.dp, animated = false)
                         if (!album.coverUrl.isNullOrBlank()) {
@@ -891,7 +930,8 @@ internal fun DesktopArtistRail(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(end = 4.dp),
         ) {
-            itemsIndexed(artists, key = { _, artist -> artist.resourceId }) { _, artist ->
+            val artistKeys = uniqueLazyKeys(artists) { it.resourceId }
+            itemsIndexed(artists, key = { index, _ -> artistKeys[index] }) { _, artist ->
                 Column(
                     Modifier
                         .width(104.dp)

@@ -3,7 +3,6 @@ package cp.player.app.ui.component
 import cp.player.app.ui.theme.cpCardSurface
 import cp.player.app.ui.theme.cpChromeSurface
 import cp.player.app.ui.theme.cpElevatedSurface
-import cp.player.app.ui.theme.cpSheetSurface
 import cp.player.app.ui.theme.LocalIsDarkTheme
 import cp.player.app.ui.theme.LocalPureBlack
 
@@ -25,7 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -48,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -91,8 +89,7 @@ import kotlin.math.sqrt
  * - 进度条用 [CpLinearProgress]（M3 Expressive 的非波形形态：圆头 + 末端 stop indicator）。
  *   ⚠️ **这里刻意不用 [CpWavyProgress]**：波形要靠"高度"才能看出起伏，压到 4dp 的窄条上
  *   只剩一团抖动的色块，而迷你播放器是**余光扫一眼**的地方 —— 直线更易读也更安静。
- *   波形留给桌面播放页那条大尺度、可拖动的 [CpSeekBar]
- *   （移动端播放页已改用旧版同款直线进度条 [CpPlainSeekBar]）。
+ *   波形留给桌面播放页那条大尺度、可拖动的 [CpSeekBar]。
  * - 播放/暂停换成 [CpPlayPauseButton]，按下时圆角收缩 + 图标回弹。
  *
  * ## 两套排布：手机三按钮 / 桌面三区
@@ -278,6 +275,7 @@ fun SharedTransitionScope.MiniPlayer(
         MaterialTheme.colorScheme.surfaceContainerLow
     },
     shellOutlineVariant: Color = MaterialTheme.colorScheme.outlineVariant,
+    sideToolbar: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val track = state.currentTrack ?: return
@@ -286,6 +284,34 @@ fun SharedTransitionScope.MiniPlayer(
     val progress = if (state.durationMs > 0) {
         (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
     } else 0f
+    if (sideToolbar) {
+        val favorite by AppModel.currentFavoriteFlow.collectAsState()
+        LandscapePlaybackToolbar(
+            title = track.name,
+            isPlaying = state.isPlaying,
+            isBuffering = state.isBuffering,
+            isFavorite = favorite,
+            progress = progress,
+            onOpen = onClick,
+            onTogglePlay = onTogglePlay,
+            onPrevious = onSkipPrev,
+            onNext = onSkipNext,
+            onFavorite = { AppModel.toggleFavoriteOf(track.id) },
+            modifier = modifier,
+        ) {
+            MiniCover(
+                track = track,
+                hideCover = hideCover,
+                coverCorner = 20.dp,
+                coverShape = CircleShape,
+                isPlaying = state.isPlaying,
+                animatedVisibilityScope = animatedVisibilityScope,
+                size = 40.dp,
+                contentScale = ContentScale.Crop,
+            )
+        }
+        return
+    }
     val desktop = LocalWindowChromeActive.current
     val isTablet = isTabletLayout()
     val presentation = resolveMiniPlayerPresentation(
@@ -320,7 +346,7 @@ fun SharedTransitionScope.MiniPlayer(
         animationSpec = CpMotion.spatial(),
         label = "miniCoverCornerMorph",
     )
-    val coverShape = remember(coverCorner) { RoundedCornerShape(coverCorner.coerceAtLeast(0.dp)) }
+    val coverShape = cp.player.app.ui.theme.rememberCpCornerShape(coverCorner.coerceAtLeast(0.dp))
     val press = rememberPressedScale()
     val s = cpStrings()
     val showLyrics by AppModel.showMiniPlayerLyricsFlow.collectAsState()
@@ -450,14 +476,12 @@ fun SharedTransitionScope.MiniPlayer(
         animationSpec = CpMotion.spatial(),
         label = "miniPlayerTopCorner",
     )
-    val currentShape = remember(animatedTopCorner, animatedBottomCorner) {
-        RoundedCornerShape(
-            topStart = animatedTopCorner.coerceAtLeast(0.dp),
-            topEnd = animatedTopCorner.coerceAtLeast(0.dp),
-            bottomStart = animatedBottomCorner.coerceAtLeast(0.dp),
-            bottomEnd = animatedBottomCorner.coerceAtLeast(0.dp),
-        )
-    }
+    val currentShape = cp.player.app.ui.theme.rememberCpCornerShape(
+        topStart = animatedTopCorner.coerceAtLeast(0.dp),
+        topEnd = animatedTopCorner.coerceAtLeast(0.dp),
+        bottomEnd = animatedBottomCorner.coerceAtLeast(0.dp),
+        bottomStart = animatedBottomCorner.coerceAtLeast(0.dp),
+    )
 
     // 队列弹层 / 「更多」弹层的开关。
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -485,19 +509,6 @@ fun SharedTransitionScope.MiniPlayer(
     }
 
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
-    val glassBorderBrush = remember(isDark, isTabletFloating, outlineColor) {
-        val bottomAlpha = when {
-            isTabletFloating -> if (isDark) 0.14f else 0.22f
-            isDark -> 0.10f
-            else -> 0.18f
-        }
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (isDark) 0.16f else 0.55f),
-                outlineColor.copy(alpha = bottomAlpha),
-            ),
-        )
-    }
     val mobileBottomSeamColor = shellOutlineVariant.copy(
         alpha = when {
             pureBlack -> 0.22f
@@ -741,7 +752,10 @@ fun SharedTransitionScope.MiniPlayer(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.18f),
             )
-            else -> BorderStroke(width = 1.dp, brush = glassBorderBrush)
+            else -> BorderStroke(
+                width = 1.dp,
+                color = outlineColor.copy(alpha = if (isDark) 0.22f else 0.28f),
+            )
         },
     ) {
         Column {
@@ -899,6 +913,11 @@ fun SharedTransitionScope.MiniPlayer(
                         }
                         val actionBtnSize = if (isTabletFloating) 34.dp else 40.dp
                         val actionIconSize = if (isTabletFloating) 20.dp else 24.dp
+                        val actionGroupContainer = if (useTonalFloatingPill) {
+                            tonalPillInk.copy(alpha = if (isDark) 0.13f else 0.09f)
+                        } else {
+                            miniBarTonalContainerColor()
+                        }
                         // 主按钮跟着形态一起长：贴底后手指落点更宽松，中间过程连续插值，不会跳尺寸。
                         val playBtnSize by animateDpAsState(
                             targetValue = when {
@@ -912,7 +931,7 @@ fun SharedTransitionScope.MiniPlayer(
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isMobileDocked) 6.dp else 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             if (isTabletFloating) {
                                 MiniBarIconButton(
@@ -922,6 +941,11 @@ fun SharedTransitionScope.MiniPlayer(
                                     active = isFavorite,
                                     size = actionBtnSize,
                                     iconSize = 18.dp,
+                                    position = MiniBarGroupPosition.Leading,
+                                    useTonalContainer = true,
+                                    tonalContainerColor = actionGroupContainer,
+                                    activeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    activeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
                             }
                             CpPlayPauseButton(
@@ -939,6 +963,9 @@ fun SharedTransitionScope.MiniPlayer(
                                 size = actionBtnSize,
                                 iconSize = actionIconSize,
                                 tint = if (useTonalFloatingPill) tonalPillInk else MaterialTheme.colorScheme.onSurface,
+                                position = MiniBarGroupPosition.Trailing,
+                                useTonalContainer = true,
+                                tonalContainerColor = actionGroupContainer,
                             )
                         }
                     }
@@ -954,7 +981,7 @@ fun SharedTransitionScope.MiniPlayer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(20.dp)
-                            .padding(horizontal = if (isDesktopDocked) 16.dp else 16.dp),
+                            .padding(horizontal = 16.dp),
                     )
                     if (isDesktopDocked) {
                         Spacer(Modifier.height(2.dp))
@@ -1008,21 +1035,13 @@ fun SharedTransitionScope.MiniPlayer(
         // 离屏渲染 / preview 环境没有后端，急切求值会让整个组件不可组合。
         val controller = AppModel.playback
         val scope = rememberCoroutineScope()
-        val aiConfig by cp.player.core.ai.AiConfigManager.instance.configFlow.collectAsState()
-        val queueContinuing by AppModel.queueContinueLoadingFlow.collectAsState()
-        val queueContinueEnabled = aiConfig.isFeatureEnabled(cp.player.core.ai.AiFeatureId.QUEUE_CONTINUE)
-        QueueBottomSheet(
-            queue = state.queue,
-            currentIndex = state.currentIndex,
+        PlayerQueue(
+            state = state,
             onPlayAt = { index -> scope.launch { controller.playAt(index) } },
             onRemove = { index -> scope.launch { controller.removeQueueItem(index) } },
             onMove = { from, to -> scope.launch { controller.moveQueueItem(from, to) } },
             onClear = { scope.launch { controller.clearQueue() } },
-            onClose = { showQueueSheet = false },
-            onContinueListening = if (queueContinueEnabled) ({ AppModel.continueListeningWithAi() }) else null,
-            isContinuingListening = queueContinuing,
-            autoContinueEnabled = aiConfig.queueContinueAuto,
-            onToggleAutoContinue = if (queueContinueEnabled) ({ AppModel.toggleQueueContinueAuto() }) else null,
+            onDismiss = { showQueueSheet = false },
         )
     }
     if (desktop) {

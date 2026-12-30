@@ -104,14 +104,14 @@ class SettingsRegistryTest {
             val byGroup = settingsEntries().groupBy { it.group }
             assertEquals(
                 listOf(
-                    "appearance", "playback", "storage", "shortcuts",
+                    "appearance", "playback", "storage", "backup_restore", "shortcuts",
                 ),
                 byGroup[SettingsGroup.ESSENTIAL]?.map { it.id },
                 "「常用」组的内容或顺序变了",
             )
             assertEquals(
                 // 中心化 AI 设置入口始终可用（内部按功能开关与 FeatureFlag 控制具体 AI 能力）。
-                listOf("account", "plugins", "ai_settings", "scrobble"),
+                listOf("ai_settings", "account", "plugins", "scrobble", "insights_settings"),
                 byGroup[SettingsGroup.ACCOUNT_PROVIDER]?.map { it.id },
                 "「账号与同步」组的内容或顺序变了",
             )
@@ -121,16 +121,20 @@ class SettingsRegistryTest {
                 // `external_access` 是唯一的对外服务入口（2026-10-10 合并自
                 // `stream_output` + `integration`，两者共用同一份 LocalServerConfig）。
                 listOf("external_access") +
-                    if (cp.player.app.platform.isAndroidPlatform()) listOf("lyric_push") else emptyList<String>() +
+                    (if (cp.player.app.platform.isAndroidPlatform()) listOf("lyric_push") else emptyList()) +
                     listOf("standby", "msg_notify"),
                 byGroup[SettingsGroup.CONNECTIVITY]?.map { it.id },
                 "「连接与集成」组的内容或顺序变了",
             )
-            // 一级页每组最多四个入口（按原始定义计）：标准行平铺时单组过长会挤压可读性。
+            // 备份、听歌记录分属常用与账号两组。其他分组仍各保留四项上限。
             byGroup.forEach { (group, groupEntries) ->
+                val limit = when (group) {
+                    SettingsGroup.ESSENTIAL, SettingsGroup.ACCOUNT_PROVIDER -> 5
+                    else -> 4
+                }
                 assertTrue(
-                    groupEntries.size <= 4,
-                    "分组 $group 有 ${groupEntries.size} 个可见入口，超过一级页上限 4",
+                    groupEntries.size <= limit,
+                    "分组 $group 有 ${groupEntries.size} 个可见入口，超过一级页上限 $limit",
                 )
             }
             assertEquals(
@@ -251,43 +255,25 @@ class SettingsRegistryTest {
     }
 
     @Test
-    fun `deep search matches subItems correctly`() {
-        val s = CpStringsZh
+    fun `deep search matches visible subItems and opens the most specific result`() {
         withReleaseChannel("debug") {
             val entries = settingsEntries()
-
-            // 搜索 "纯黑"：能精准匹配到外观下的具体子项 appearance_pure_black
-            val pureBlackSubItems = entries.flatMap { entry ->
-                entry.visibleSubItems().filter { subItem ->
-                    subItem.keywords.any { it.contains("纯黑") } || subItem.titleOf(s).contains("纯黑")
-                }
-            }
-            assertTrue(
-                pureBlackSubItems.any { it.id == "appearance_pure_black" },
-                "深度搜索未搜到「纯黑模式」具体设置项",
+            fun search(query: String) = searchSettings(
+                entries, query, CpStringsZh, isTablet = false, hasHardwareKeyboard = true, isMobilePreview = false,
             )
 
-            // 搜索 "缓存"：能搜出容量上限、明细、清空等具体项
-            val cacheSubItems = entries.flatMap { entry ->
-                entry.visibleSubItems().filter { subItem ->
-                    subItem.keywords.any { it.contains("缓存") } || subItem.titleOf(s).contains("缓存")
-                }
-            }
-            assertTrue(
-                cacheSubItems.size >= 4,
-                "搜索「缓存」应当命中多个具体子项，实际命中：${cacheSubItems.map { it.id }}",
-            )
+            assertTrue(search("纯黑").targets.any { it.subItem.id == "appearance_pure_black" })
+            assertTrue(search("缓存").targets.size >= 4)
+            assertTrue(search("一起听").targets.any { it.subItem.id == "playback_listen_together_add_next" })
+            assertFalse(search("手机播放器").targets.any { it.subItem.id == "appearance_modern_mobile_player" })
+            assertTrue(search("纯黑 缓存").targets.isEmpty())
 
-            // 搜索 "一起听"：能精准匹配到一起听点歌添加到下一首播放具体项
-            val ltSubItems = entries.flatMap { entry ->
-                entry.visibleSubItems().filter { subItem ->
-                    subItem.keywords.any { it.contains("一起听") } || subItem.titleOf(s).contains("一起听")
-                }
-            }
-            assertTrue(
-                ltSubItems.any { it.id == "playback_listen_together_add_next" },
-                "深度搜索未搜到「一起听点歌添加到下一首播放」具体设置项",
-            )
+            val opened = mutableListOf<Pair<String, String?>>()
+            val login = search("  登录   LoGIN  ")
+            assertTrue(login.groups.any { it.id == "account" })
+            login.openFirst { entry, id -> opened += entry.id to id }
+            search("  ").openFirst { entry, id -> opened += entry.id to id }
+            assertEquals(listOf<Pair<String, String?>>("account" to "account_login_manage"), opened)
         }
     }
 

@@ -13,24 +13,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -43,18 +40,6 @@ import cp.player.app.ui.theme.cpCardSurface
 
 /** 当前窗口是否处于 Expanded 宽度（≥840dp），由 [ProvideIsExpanded] 在根 Navigator 之上提供。 */
 val LocalIsExpanded = staticCompositionLocalOf { false }
-
-/**
- * 页面顶部 action 需要为右上角悬浮操作区让出的水平宽度；默认 0（绝大多数页面不需要避让）。
- *
- * 平板主壳层保留悬浮账号/消息胶囊，但胶囊只压住**第一级** tab 页右上角的按钮（首页唱片墙、
- * 动态刷新），所以只由那一层 provide 非零值。[PageHeader] 据此把 action 向左推，
- * 避免用整行顶部 padding 换来一大条顶部空白。
- *
- * 二级路由页是内嵌 navigator 里与根页**平级**的兄弟节点，不在 provider 的子树内，
- * 拿不到这个值，因此不会被无谓地缩进。
- */
-val LocalTopActionTrailingInset = compositionLocalOf { 0.dp }
 
 /** 基于 Compose Material 3 Adaptive 的窗口自适应信息，包含 WindowSizeClass 与设备铰链姿态。 */
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
@@ -74,18 +59,12 @@ val LocalEmbeddedInPane = staticCompositionLocalOf { false }
 /**
  * 按 Material 3 Adaptive 提供的窗口尺寸类发布 [LocalIsExpanded]。
  *
- * 必须挂在**根 Navigator 之上**（见 `App.kt`）：`MainScreen` 内部也 provide 了这个 local，
- * 但 push 出去的路由页与 `MainScreen` 在 Navigator 里是**兄弟节点**，拿不到它 ——
- * 于是设置 / 账号 / 引导 / 首页生成歌单这些路由页在宽窗口上读到的都是默认 `false`，
- * 也就是一律走手机布局。两处 provide 的值同源（都是窗口宽度），内层覆盖无害。
- *
- * 局部容器仍可基于实际可用宽度调整内部密度；窗口级布局统一以 Adaptive 尺寸类为准。
+ * 根导航、全屏播放器和弹层共用同一份窗口信息；页面内部按扣除侧栏后的 [LocalContentLayout] 排版。
  */
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun ProvideIsExpanded(content: @Composable () -> Unit) {
-    @Suppress("DEPRECATION")
-    val adaptiveInfo = currentWindowAdaptiveInfo()
+    val adaptiveInfo = currentWindowAdaptiveInfoV2()
     CompositionLocalProvider(
         LocalIsExpanded provides CpBreakpoints.isExpanded(adaptiveInfo),
         LocalWindowAdaptiveInfo provides adaptiveInfo,
@@ -117,7 +96,6 @@ object CpSpacing {
     val desktopFocusHeight = 280.dp
     val wideMusicCardHeight = 216.dp
     val musicGap = 12.dp
-    val musicShortcutHeight = 88.dp
 
     // ======================================================== 页面级：表单页
     //
@@ -266,50 +244,8 @@ fun isTabletLayout(): Boolean {
         CpBreakpoints.isAtLeastMedium(info)
 }
 
-@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-fun isWindowAdaptiveExpanded(): Boolean {
-    @Suppress("DEPRECATION")
-    val adaptiveInfo = currentWindowAdaptiveInfo()
-    return CpBreakpoints.isExpanded(adaptiveInfo)
-}
-
-@Composable
-fun PageHeader(
-    title: String,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    action: (@Composable RowScope.() -> Unit)? = null,
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            CpText(
-                title,
-                style = CpTextStyles.headlineMediumEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
-                CpText(
-                    subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                )
-            }
-        }
-        if (action != null) {
-            action.invoke(this)
-            val inset = LocalTopActionTrailingInset.current
-            if (inset > 0.dp) Spacer(Modifier.width(inset))
-        }
-    }
-}
+fun isWindowAdaptiveExpanded(): Boolean = LocalIsExpanded.current
 
 /**
  * 区块标题行。

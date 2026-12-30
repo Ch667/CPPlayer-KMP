@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.dp
 import cp.player.app.AppModel
 import cp.player.app.i18n.cpStrings
@@ -88,6 +89,8 @@ data class SongMenuActions(
     val onOpenInFileManager: (() -> Unit)? = null,
     val onShare: (() -> Unit)? = null,
     val onShowInfo: (() -> Unit)? = null,
+    /** 编辑歌曲信息 / 搜索网络一键替换 / 外部编辑器 Lyrico。 */
+    val onEditMetadata: (() -> Unit)? = null,
     /** 从队列移除（仅队列场景）。 */
     val onRemoveFromQueue: (() -> Unit)? = null,
     /** 从歌单移除（歌单场景）。 */
@@ -155,6 +158,7 @@ fun rememberTrackMenuActions(
     onPlay: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
     onShowInfo: (() -> Unit)? = null,
+    onEditMetadata: (() -> Unit)? = null,
     providerId: String? = null,
     onToggleFavorite: (() -> Unit)? = null,
     favoriteLabel: String? = null,
@@ -168,6 +172,17 @@ fun rememberTrackMenuActions(
     deleteLabel: String? = null,
     onDislike: (() -> Unit)? = null,
 ): SongMenuActions {
+    // 预览没有播放后端，仅接上预览调用方显式传入的动作。
+    if (LocalInspectionMode.current) {
+        return SongMenuActions(
+            onPlay = onPlay, onAddToPlaylist = onAddToPlaylist, onShowInfo = onShowInfo,
+            onEditMetadata = onEditMetadata, onToggleFavorite = onToggleFavorite,
+            favoriteLabel = favoriteLabel, onAddToQueue = onAddToQueue, onPlayNext = onPlayNext,
+            onDownload = onDownload, onShare = onShare, onRemoveFromPlaylist = onRemoveFromPlaylist,
+            onRemoveFromLibrary = onRemoveFromLibrary, onDelete = onDelete, deleteLabel = deleteLabel,
+            onDislike = onDislike,
+        )
+    }
     val s = cpStrings()
     val scope = rememberCoroutineScope()
     val navigator = LocalAppNavigator.current
@@ -219,6 +234,7 @@ fun rememberTrackMenuActions(
         onAddToPlaylist = onAddToPlaylist,
         onShare = onShare ?: { shareText(songShareText(track)) },
         onShowInfo = onShowInfo,
+        onEditMetadata = onEditMetadata,
         onRemoveFromPlaylist = onRemoveFromPlaylist,
         onRemoveFromLibrary = onRemoveFromLibrary,
         onDelete = onDelete,
@@ -295,7 +311,9 @@ fun songContextMenuItems(actions: SongMenuActions): List<CpContextMenuItem> {
             add(CpContextMenuItem(s.contextMenu.addToLocalPlaylist, Icons.AutoMirrored.Filled.PlaylistAdd, it))
         }
         // —— 分享 / 定位 / 信息组 ——
-        if (size > 0 && (actions.onShare != null || actions.onOpenInFileManager != null || actions.onShowInfo != null)) {
+        if (size > 0 && (actions.onShare != null || actions.onOpenInFileManager != null ||
+                actions.onShowInfo != null || actions.onEditMetadata != null)
+        ) {
             add(CpContextMenuSeparator)
         }
         actions.onShare?.let {
@@ -306,6 +324,9 @@ fun songContextMenuItems(actions: SongMenuActions): List<CpContextMenuItem> {
         }
         actions.onShowInfo?.let {
             add(CpContextMenuItem(s.player.songInfo, Icons.Filled.Info, it))
+        }
+        actions.onEditMetadata?.let {
+            add(CpContextMenuItem(s.contextMenu.editSongInfo, Icons.Filled.Edit, it))
         }
         // —— 尾组：不喜欢 / 移除 / 删除（与"立刻能听到"相反的收尾动作） ——
         if (size > 0 && (actions.onDislike != null || actions.onRemoveFromPlaylist != null ||

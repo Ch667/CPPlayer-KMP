@@ -47,8 +47,8 @@ import cp.player.app.ui.component.CpAdaptiveListDetailScaffold
 import cp.player.app.ui.component.CpContactListSkeleton
 import cp.player.app.ui.component.CpShapeBadge
 import cp.player.app.ui.component.CpSkeletonCaption
-import cp.player.app.ui.component.CpSmoothCornerShape
 import cp.player.app.ui.component.CpSpacing
+import cp.player.app.ui.component.uniqueLazyKeys
 import cp.player.app.ui.component.CpText
 import cp.player.app.ui.component.LazyScrollColumn
 import cp.player.app.ui.component.MessageNotifyGuideSheet
@@ -163,7 +163,7 @@ private fun MessagesDetailEmptyHero(
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Surface(
-            shape = CpSmoothCornerShape(32.dp),
+            shape = cp.player.app.ui.theme.rememberCpCornerShape(32.dp),
             color = cpCardSurface(),
             modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
         ) {
@@ -308,7 +308,8 @@ private fun ContactList(
                         )
                     }
                 } else {
-                    items(visibleContacts.size, key = { visibleContacts[it].userId }) { index ->
+                    val contactKeys = uniqueLazyKeys(visibleContacts) { it.userId.toString() }
+                    items(visibleContacts.size, key = { contactKeys[it] }) { index ->
                         val contact = visibleContacts[index]
                         val isSelected = contact.userId == selectedUserId
                         ContactRowItem(

@@ -82,20 +82,12 @@ fun TrackArtistText(
         )
         return
     }
-    if (reveal == CpTextReveal.Marquee && maxLines == 1) {
+    if (artists.size > 1 || (reveal == CpTextReveal.Marquee && maxLines == 1)) {
         // Marquee moves drawn glyphs, not pointer coordinates. Keep a stable row target
         // and let duets choose an artist instead of silently opening the first name.
         var choosingArtist by remember(track.id, artists) { mutableStateOf(false) }
-        CpAnchoredMenu(
-            expanded = choosingArtist,
-            onDismiss = { choosingArtist = false },
-            items = artists.map { artist ->
-                CpContextMenuItem(
-                    label = artist.name,
-                    enabled = artist.resourceId.isNotBlank(),
-                    onClick = { choosingArtist = false; onArtistClick(artist) },
-                )
-            },
+        if (choosingArtist) ArtistChoiceSheet(artists, { choosingArtist = false }, onArtistClick)
+        androidx.compose.foundation.layout.Box(
             modifier = modifier.clickable(role = Role.Button) {
                 if (artists.size == 1) onArtistClick(artists.single())
                 else choosingArtist = true
@@ -104,7 +96,7 @@ fun TrackArtistText(
             CpText(
                 text = track.artist,
                 style = resolvedStyle,
-                maxLines = 1,
+                maxLines = maxLines,
                 textAlign = textAlign,
                 reveal = reveal,
                 marqueeEnabled = marqueeEnabled,

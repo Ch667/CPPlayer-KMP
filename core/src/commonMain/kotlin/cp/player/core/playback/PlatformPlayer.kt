@@ -82,6 +82,15 @@ interface PlatformMediaPlayer {
     /** 设置播放速度，范围由实现自行夹紧；不支持时静默忽略。 */
     fun setPlaybackSpeed(speed: Float) {}
 
+    /** 是否支持独立变调（pitch shift）。不支持的实现恒为 false。 */
+    val supportsPlaybackPitch: Boolean get() = false
+
+    /** 当前音高系数，`1.0` = 原调，范围通常为 `0.5..2.0`（±12 半音）。 */
+    val playbackPitch: Float get() = 1f
+
+    /** 设置音高系数，范围由实现自行夹紧；不支持时静默忽略。 */
+    fun setPlaybackPitch(pitch: Float) {}
+
     /** 是否支持把下一首源直接排进引擎，由引擎做真正的无缝衔接（gapless / crossfade）。 */
     val supportsGaplessQueue: Boolean get() = false
 
@@ -156,6 +165,29 @@ interface PlatformMediaPlayer {
      * 否则两套机制会同时改音量，听感是「淡出两次」。
      */
     fun setNativeCrossfade(enabled: Boolean, durationMs: Long) {}
+
+    /**
+     * 配置引擎侧交叉淡化曲线：0 = 等功率，1 = 线性，2 = 平方根，3 = S 曲线。
+     * 不支持运行时切曲线的平台静默忽略。
+     */
+    fun setNativeCrossfadeCurve(curveCode: Int) {}
+
+    /**
+     * 配置引擎侧增强型交叉淡化 DSP（等功率稳压 + 分频段让位 + 滤镜扫频 + 混响拖尾 + 动态频段让位）。
+     */
+    fun setNativeCrossfadeEnhancement(
+        smartMode: Boolean,
+        equalPowerBlend: Float,
+        multibandAmount: Float,
+        filterSweepAmount: Float,
+        reverbTailAmount: Float,
+        dynamicDuckingAmount: Float,
+    ) {}
+
+    /**
+     * 通知平台当前淡入/淡出包络比例（0..1，与用户音量分离），供动态等响度补偿在淡入淡出期间同步跟随。
+     */
+    fun setFadeGain(gain: Float) {}
 
     /**
      * 引擎能否**直接**播放并定位 http(s) 流。
@@ -273,6 +305,22 @@ interface PlatformPlayer : PlatformMediaPlayer {
 
     /** 在空闲/暂停退至后台或服务清理时释放可抢占的独占声卡句柄。默认空实现。 */
     fun releaseExclusiveAudioIfIdle() {}
+
+    /**
+     * 设置首选输出设备 ID（空串表示跟随系统默认）。
+     * Android Media3 调用 `ExoPlayer.setPreferredAudioDevice`；Android USB 独占据此挑选多 DAC；
+     * 桌面端记录偏好并在需要时触发输出路由联动。
+     */
+    fun setPreferredOutputDevice(deviceId: String) {}
+
+    /** 当前是否正走 UAC2 USB 独占直通会话。 */
+    val isUsbDirectActive: Boolean get() = false
+
+    /** 当前是否已应用 Android 14+ Bit-Perfect Mixer。 */
+    val isBitPerfectMixerActive: Boolean get() = false
+
+    /** 当前 USB DAC 硬件状态快照（未知/非 USB 独占模式为 null）。 */
+    val usbHardwareStatus: UsbHardwareStatus? get() = null
 }
 
 

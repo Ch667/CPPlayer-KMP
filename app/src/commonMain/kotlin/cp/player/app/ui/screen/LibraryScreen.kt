@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,7 +42,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -57,21 +54,16 @@ import cp.player.app.i18n.cpStrings
 import cp.player.app.AppModel
 import cp.player.app.presentation.navigation.AppRoute
 import cp.player.app.ui.navigation.LocalAppNavigator
-import cp.player.app.ui.component.ContentState
-import cp.player.app.ui.component.CpSongRowSkeleton
 import cp.player.app.ui.component.CpSpacing
-import cp.player.app.ui.component.LazyScrollColumn
 import cp.player.app.ui.component.LocalIsExpanded
 import cp.player.app.ui.component.LocalMobileTabChrome
 import cp.player.app.ui.component.LocalShellTopBarHost
 import cp.player.app.ui.component.LocalWindowChromeActive
 import cp.player.app.ui.component.MobileTabScaffold
 import cp.player.app.platform.shareText
-import cp.player.app.ui.component.PlaylistItem
 import cp.player.app.ui.component.PlaylistMenuActions
 import cp.player.app.ui.component.PlaylistOptionsSheet
 import cp.player.app.ui.component.SectionHeader
-import cp.player.app.ui.component.StateSurface
 import cp.player.app.ui.component.playlistShareText
 import cp.player.app.ui.component.rememberActiveProviderSupports
 import cp.player.app.ui.component.AddToLocalPlaylistDialog
@@ -95,7 +87,6 @@ import cp.player.core.music.TrackSummary
 import cp.player.app.ui.model.DownloadsScreenModel
 import cp.player.app.ui.model.DownloadsUiState
 import cp.player.app.ui.model.LibraryScreenModel
-import cp.player.app.ui.model.LibraryUiState
 import cp.player.app.ui.theme.CpTypography
 import cp.player.app.ui.theme.cpCardSurface
 import cp.player.core.music.PlaylistSummary
@@ -141,11 +132,6 @@ private fun LibraryScreenContent(model: LibraryScreenModel) {
     // 现在收敛到全应用统一的 [CpConfirmHost] —— 与歌单详情页、侧栏、用户主页同一份文案。
     val confirm = cp.player.app.ui.component.rememberConfirmState()
     var showCreateDialog by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        cp.player.app.ui.util.UiEvents.createPlaylistEvents.collect {
-            showCreateDialog = true
-        }
-    }
     // 重命名目标（只有 owner 能看到入口）。与「删除 / 取消收藏」共用同一个选项弹层，
     // 但重命名不是破坏性操作，走独立的输入框而不是 CpConfirmHost。
     var renameTarget by remember { mutableStateOf<PlaylistSummary?>(null) }
@@ -467,74 +453,6 @@ private fun askDeleteOrUnsubscribe(
 }
 
 /**
- * `LazyListScope` 扩展，**不是** `@Composable` ⇒ 读不到 `cpStrings()`。
- * 状态与文案都由 `@Composable` 宿主当参数传进来（同 `recentPlaysRows` 的约定，
- * 见 AGENTS.md 关于 `LazyScrollColumn` content lambda 的坑）。
- */
-private fun LazyListScope.playlistsSection(
-    s: CpStrings,
-    state: LibraryUiState,
-    onRetry: () -> Unit,
-    isOwner: (PlaylistSummary) -> Boolean,
-    onPlaylistClick: (PlaylistSummary) -> Unit,
-    onPlaylistOptions: (PlaylistSummary) -> Unit,
-    onGoLocal: () -> Unit,
-) {
-    when {
-        state.loading -> item {
-            // 骨架屏而不是「一张写着『正在同步』的卡」：结构先到位、数据后填，
-            // 页面看起来是在**长出来**而不是重画一遍（见 CpSongRowSkeleton）。
-            // 文案保留一行 —— 用户仍然知道在等什么，而不是对着会动的灰块猜。
-            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                CpText(
-                    text = s.library.syncingLibraryNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-                CpSongRowSkeleton(rows = 6)
-            }
-        }
-        state.error != null -> item {
-            StateSurface {
-                ContentState(
-                    title = s.library.libraryLoadFailed,
-                    message = state.error,
-                    error = true,
-                    actionLabel = s.library.retry,
-                    onAction = onRetry,
-                )
-            }
-        }
-        state.playlists.isEmpty() -> item {
-            StateSurface {
-                if (AppModel.activeProvider() == null) {
-                    ContentState(
-                        title = "本地音乐模式",
-                        message = "当前未导入在线音源插件。您可以在「本地与离线」中扫描或管理本地设备中的音乐文件。",
-                        actionLabel = "前往本地与离线",
-                        onAction = onGoLocal,
-                    )
-                } else {
-                    ContentState(title = s.library.noPlaylists, message = s.library.noPlaylistsNote)
-                }
-            }
-        }
-        else -> items(
-            items = state.playlists,
-            key = { playlist -> "playlist:${playlist.resourceId}:${playlist.id}" },
-        ) { playlist ->
-            PlaylistItem(
-                playlist = playlist,
-                isOwner = isOwner(playlist),
-                onClick = { onPlaylistClick(playlist) },
-                onOptionsClick = { onPlaylistOptions(playlist) },
-            )
-        }
-    }
-}
-
-/**
  * 「本地音乐」分段的内联概览（M3 Expressive 风格）。
  *
  * 完整清单在 [LocalLibraryScreen]（歌曲 / 专辑 / 艺术家 / 收藏 / 文件夹）。
@@ -672,7 +590,6 @@ private fun LocalLibrarySection(
                             isCurrentlyPlaying = currentPlayingTrackId == mediaId,
                             likedIds = likedIds,
                             favoritePaths = state.favoritePaths,
-                            model = model,
                             strings = s,
                             onPlay = {
                                 val allIdx = state.localAudioItems.indexOfFirst { it.path == song.path }.coerceAtLeast(0)
@@ -928,7 +845,13 @@ internal fun LocalCategoryGrid(
                     row.forEachIndexed { columnIndex, item ->
                         LocalCategoryTile(
                             item = item,
-                            shape = legacySegmentGridShape(rowIndex, rows.size, columnIndex, row.size),
+                            shape = legacySegmentGridShape(
+                                rowIndex,
+                                rows.size,
+                                columnIndex,
+                                row.size,
+                                smooth = cp.player.app.ui.theme.LocalSmoothCornersEnabled.current,
+                            ),
                             onClick = { onOpenLocal(item.tab) },
                             modifier = Modifier.weight(1f),
                         )

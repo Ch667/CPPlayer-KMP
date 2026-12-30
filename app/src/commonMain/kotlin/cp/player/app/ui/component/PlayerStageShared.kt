@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Favorite
@@ -170,7 +169,7 @@ internal fun PlayerArtworkStage(
         animationSpec = CpMotion.spatialSlow(),
         label = "playerArtworkElevation",
     )
-    val shape = remember(corner) { RoundedCornerShape(corner) }
+    val shape = cp.player.app.ui.theme.rememberCpCornerShape(corner)
     val targetPx = with(LocalDensity.current) { size.toPx() }.toInt().coerceIn(160, 1024)
 
     val borderBrush = remember(isDark) {
@@ -384,6 +383,16 @@ internal fun PlayerInlineActionButton(
     }
 }
 
+/** 本地音频可能没有编解码器名称，展示前剔除空片段和多余分隔符。 */
+internal fun PlaybackUiState.playerQualityLabel(): String? =
+    listOfNotNull(sourceQualityLabel, formatInfo?.qualityLabel)
+        .flatMap { it.split('·') }
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .joinToString(" · ")
+        .ifEmpty { null }
+
 @Composable
 internal fun PlayerMetaBadgeRow(
     state: PlaybackUiState,
@@ -393,13 +402,7 @@ internal fun PlayerMetaBadgeRow(
 ) {
     val s = cpStrings()
     val colors = MaterialTheme.colorScheme
-    val formatQuality = state.formatInfo?.qualityLabel?.takeIf { it.isNotBlank() }
-    val sourceQuality = state.sourceQualityLabel?.takeIf { it.isNotBlank() }
-    val qualityLabel = when {
-        sourceQuality != null && formatQuality != null -> "$sourceQuality · $formatQuality"
-        sourceQuality != null -> sourceQuality
-        else -> formatQuality
-    }
+    val qualityLabel = state.playerQualityLabel()
     val isAndroid = cp.player.app.platform.isAndroidPlatform()
     val vipActive = cp.player.core.license.VipLicenseManager.licenseState.collectAsState().value.isActivated
     val engineKey = AppModel.audioEngineFlow.collectAsState().value
@@ -503,17 +506,12 @@ internal fun rememberPlayerArtworkSwipe(
                 val visualX = (totalDrag * 0.55f).coerceIn(-maxSwipeOffsetPx, maxSwipeOffsetPx)
                 artworkScope.launch { artworkSwipeX.snapTo(visualX) }
                 val nextArmed = abs(totalDrag) >= swipeThresholdPx
-                if (nextArmed && !armed) {
-                    armed = true
-                    haptics.perform(CpHaptic.Tick)
-                } else if (!nextArmed) {
-                    armed = false
-                }
+                if (nextArmed && !armed) haptics.perform(CpHaptic.Tick)
+                armed = nextArmed
             },
             onDragEnd = {
-                val velocityX = runCatching { tracker.calculateVelocity().x }.getOrDefault(0f)
-                val triggered = abs(totalDrag) >= swipeThresholdPx || abs(velocityX) >= flingVelocityPx
-                if (triggered) {
+                val velocityX = tracker.calculateVelocity().x
+                if (armed || abs(velocityX) >= flingVelocityPx) {
                     if (!armed) haptics.perform(CpHaptic.Tick)
                     if (totalDrag < 0f || (totalDrag == 0f && velocityX < 0f)) {
                         currentSkipNext()

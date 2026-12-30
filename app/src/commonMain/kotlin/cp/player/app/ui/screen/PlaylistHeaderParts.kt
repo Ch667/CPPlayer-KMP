@@ -1,376 +1,298 @@
 package cp.player.app.ui.screen
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import cp.player.app.ui.theme.CoverFluidPaletteCache
-import cp.player.app.ui.theme.LocalIsDarkTheme
-import cp.player.app.ui.theme.cpNestedSurface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import cp.player.app.i18n.cpStrings
 import cp.player.app.ui.component.CpAutoSizeText
-import cp.player.app.ui.component.CpCoverPlaceholder
 import cp.player.app.ui.component.CpText
-import cp.player.app.ui.component.ScrollColumn
-import cp.player.app.ui.component.TrackListMetrics
-import cp.player.app.ui.component.TrackPrimaryAction
-import cp.player.app.ui.component.TrackPrimaryActionRow
-import cp.player.app.ui.component.TrackSecondaryActionRow
-import cp.player.app.ui.component.TrackSecondarySpec
-import cp.player.app.ui.util.rememberCoverImageRequest
-import cp.player.core.music.PlaylistSummary
+import cp.player.app.ui.component.LocalCustomInterfaceBackgroundActive
+import cp.player.app.ui.component.LocalLiquidGlassEnabled
+import cp.player.app.ui.theme.LocalIsDarkTheme
+import cp.player.app.ui.theme.LocalPureBlack
+import cp.player.app.ui.theme.cpNestedSurface
+
+/** 歌单 / 专辑下方曲目抽屉台面的顶部圆角（对齐 `DesktopLibraryLayout` 的 32dp 抽屉）。 */
+internal val TrackListDrawerCorner: Dp = 32.dp
 
 /**
- * 歌单详情的**信息卡** —— 列表壳的 `header` 槽。
- *
- * ## 版面来自「云盘」页（2026-10-29）
- *
- * 云盘页的头部是**一条紧凑的横向卡片**：左边图标、中间「标题 + 一行副信息」、
- * 右边一个动作。歌单页照它搬过来，只把图标换成封面：
- *
- * ```
- * ┌──────────────────────────────────────────────┐
- * │ ┌──────┐  夜里跑步时听的歌                    │
- * │ │ 封面 │  阿猫 · 24 首歌曲 · 1:24:00     🔖  │
- * │ └──────┘                                     │
- * └──────────────────────────────────────────────┘
- * ```
- *
- * 改造前这里是 **200dp 居中大封面 + 歌名 + 三枚元数据胶囊 + 再重复一遍曲目数**，
- * 头部块吃掉约 400dp —— 手机一屏只放得下 6 行曲目，而每日推荐 / 心动模式这类
- * 虚拟歌单的封面还是「第一首歌的封面」，放这么大既不准确也没有信息量。
- * 现在整块降到 92dp（64dp 封面 + 上下 14dp 内边距），同屏多出三行多曲目。
- *
- * ⚠️ 这里只放信息，**没有任何操作按钮**：
- *
- * - 主播放（全部播放 / 随机播放）由壳按 [TrackPrimaryAction] 枚举统一生成；
- * - 分享 / 重命名 / 删除 / 取消收藏 / 排序 / 下载全部一律走顶栏的「更多」；
- * - 收藏态只是**标记**（右上角一枚 `Bookmark`），不是按钮 —— 切换收藏仍在「更多」里。
- *
- * @param trackCountLabel 已含时长的曲目数文案（`库` 的 `trackCountLabel`）。
+ * 曲目抽屉台面底色：与 `DesktopLibraryLayout` / `MobileSideSheet` / `DesktopSidebar`
+ * 同取 `surfaceContainerLow`，形成 M3E 三层明度阶梯：
+ * - 浅色：页面 `surfaceContainer` (T93.5) → 抽屉 `surfaceContainerLow` (T96) → 歌曲行 `surfaceContainerLowest` (T100)
+ * - 深色：页面 `surface` (T6) → 抽屉 `surfaceContainerLow` (T8) → 歌曲行 `surfaceContainerHigh` (T14.5)
+ * - 纯黑：页面 `#000` → 抽屉 `oledStep(0x08)` → 歌曲行 `oledStep(0x15)`
  */
 @Composable
-internal fun PlaylistHeaderInfo(
-    summary: PlaylistSummary,
-    trackCountLabel: String,
-    isFavorite: Boolean,
-    modifier: Modifier = Modifier,
-) {
+internal fun cpTrackListDrawerSheetColor(): Color {
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val customInterfaceBg = LocalCustomInterfaceBackgroundActive.current
     val isDark = LocalIsDarkTheme.current
-    val highlightBorder = remember(isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (isDark) 0.18f else 0.50f),
-                Color.White.copy(alpha = if (isDark) 0.03f else 0.12f),
-            ),
+    val pureBlack = LocalPureBlack.current
+    return when {
+        liquidGlass -> MaterialTheme.colorScheme.surfaceContainerLow.copy(
+            alpha = when {
+                pureBlack -> 0.62f
+                isDark -> 0.50f
+                else -> 0.56f
+            },
         )
-    }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Surface(
-            modifier = Modifier.size(108.dp),
-            shape = MaterialTheme.shapes.large,
-            color = cpNestedSurface(),
-            shadowElevation = 4.dp,
-            border = BorderStroke(1.dp, highlightBorder),
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                CpCoverPlaceholder(
-                    modifier = Modifier.fillMaxSize(),
-                    corner = 16.dp,
-                    animated = false,
-                )
-                if (!summary.coverUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = rememberCoverImageRequest(
-                            summary.coverUrl,
-                            targetSizeDp = 108.dp,
-                            placeholderBucketPx = 256,
-                        ),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                CpAutoSizeText(
-                    text = summary.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    minFontSize = 14.sp,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (isFavorite) {
-                    Icon(
-                        Icons.Rounded.Bookmark,
-                        contentDescription = cpStrings().library.favorited,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            val creator = summary.creatorName
-            if (!creator.isNullOrBlank()) {
-                CpText(
-                    text = creator,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-            }
-            CpText(
-                text = trackCountLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
+        customInterfaceBg -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f)
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
 }
 
-/**
- * 歌单详情的**顶栏标题** —— 列表壳 `title` 槽。
- *
- * 高度固定由壳给（[TrackListMetrics.topBarHeight]），这一格里只排一行歌名。
- *
- * **不再放 44dp 封面**：封面已经进了下方信息卡，同一个封面在一屏里出现两次
- * 既冗余又让顶栏变挤（云盘页的顶栏同样只有「云盘」两个字）。
- * 曲目数 / 时长 / 作者也都在信息卡里，顶栏只承担「滚动时仍然知道是哪个歌单」。
- * **不做**滚动收缩、不做大标题展开 —— `LargeTopAppBar` 的 152dp 展开高度正是 G4 的来源。
- */
+/** 曲目抽屉台面顶部发丝描边（与 `DesktopLibraryLayout` 同一档透明度）。 */
 @Composable
-internal fun PlaylistTopBarTitle(summary: PlaylistSummary) {
-    CpAutoSizeText(
-        text = summary.name,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
-        minFontSize = 12.sp,
-        modifier = Modifier.fillMaxWidth(),
+internal fun cpTrackListDrawerStrokeColor(): Color {
+    val isDark = LocalIsDarkTheme.current
+    return MaterialTheme.colorScheme.outlineVariant.copy(
+        alpha = if (isDark) 0.30f else 0.22f,
     )
 }
 
 /**
- * 双栏左栏（信息栏）。宽屏桌面端大封面与沉浸式信息展示。
+ * 窄屏 `LazyScrollColumn` 使用的滚动联动抽屉台面背景。
+ *
+ * 注意：调用方必须保持 `contentPadding.top = 0.dp`（把顶部留白放到首项内部），
+ * 这样 `visibleItemsInfo.offset` 才能与 `drawBehind` 的视口 Y 坐标像素级对齐。
+ *
+ * - 存在 [heroKey] 时：抽屉从 Hero 底部（含 Hero 的底部留白）升起；Hero 滚出视口后铺满全屏。
+ * - 不存在 [heroKey]（如多选态隐藏 Hero）时：抽屉从首项顶部下移 [topGap] 处升起，保持顶部圆角可见。
  */
 @Composable
-internal fun PlaylistInfoRail(
-    summary: PlaylistSummary,
-    isFavorite: Boolean,
-    trackCountLabel: String,
-    primaryActions: List<TrackPrimaryAction>,
-    onPrimaryAction: (TrackPrimaryAction) -> Unit,
-    primaryEnabled: Boolean,
-    secondary: TrackSecondarySpec? = null,
-    selectionMode: Boolean,
-    selectedCount: Int,
-    onToggleSelectAll: () -> Unit,
-    onExitSelection: () -> Unit,
+internal fun Modifier.trackListDrawerBackdrop(
+    listState: LazyListState,
+    heroKey: Any?,
+    cornerRadius: Dp = TrackListDrawerCorner,
+    topGap: Dp = 0.dp,
+): Modifier {
+    val sheetColor = cpTrackListDrawerSheetColor()
+    val strokeColor = cpTrackListDrawerStrokeColor()
+    val density = LocalDensity.current
+    val cornerPx = with(density) { cornerRadius.toPx() }
+    val strokePx = with(density) { 1.dp.toPx() }
+    val topGapPx = with(density) { topGap.toPx() }
+    val fillPath = remember { Path() }
+    val strokePath = remember { Path() }
+
+    return this
+        .clipToBounds()
+        .drawBehind {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) return@drawBehind
+            val firstIndex = visible.first().index
+            val heroItem = heroKey?.let { key -> visible.firstOrNull { it.key == key } }
+            val sheetTopPx = when {
+                heroItem != null -> (heroItem.offset + heroItem.size).toFloat()
+                heroKey != null && firstIndex > 0 -> -cornerPx * 2f
+                firstIndex == 0 -> visible.first().offset.toFloat() + topGapPx
+                else -> -cornerPx * 2f
+            }
+            if (sheetTopPx >= size.height) return@drawBehind
+
+            if (sheetTopPx <= -cornerPx) {
+                drawRect(color = sheetColor)
+                return@drawBehind
+            }
+
+            val r = cornerPx.coerceAtMost(size.width / 2f)
+            val bottomExtend = (size.height + r).coerceAtLeast(sheetTopPx + r * 2f)
+            fillPath.reset()
+            fillPath.addRoundRect(
+                RoundRect(
+                    left = 0f,
+                    top = sheetTopPx,
+                    right = size.width,
+                    bottom = bottomExtend,
+                    topLeftCornerRadius = CornerRadius(r, r),
+                    topRightCornerRadius = CornerRadius(r, r),
+                    bottomLeftCornerRadius = CornerRadius.Zero,
+                    bottomRightCornerRadius = CornerRadius.Zero,
+                ),
+            )
+            drawPath(fillPath, color = sheetColor)
+
+            strokePath.reset()
+            strokePath.moveTo(0f, sheetTopPx + r)
+            strokePath.arcTo(
+                rect = Rect(0f, sheetTopPx, r * 2f, sheetTopPx + r * 2f),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            strokePath.lineTo(size.width - r, sheetTopPx)
+            strokePath.arcTo(
+                rect = Rect(size.width - r * 2f, sheetTopPx, size.width, sheetTopPx + r * 2f),
+                startAngleDegrees = 270f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            drawPath(
+                path = strokePath,
+                color = strokeColor,
+                style = Stroke(width = strokePx),
+            )
+        }
+}
+
+/**
+ * 宽屏双栏右栏 / 窄屏骨架屏共用的静态抽屉台面容器。
+ *
+ * 顶部大圆角、贴底无缝（仅在左/顶/右三侧描发丝边，底部不画线），与窄屏滚动抽屉保持一致轮廓。
+ */
+@Composable
+internal fun TrackListDrawerSurface(
     modifier: Modifier = Modifier,
+    cornerRadius: Dp = TrackListDrawerCorner,
+    drawSideStrokes: Boolean = true,
+    content: @Composable () -> Unit,
 ) {
-    val isDark = LocalIsDarkTheme.current
-    val primary = MaterialTheme.colorScheme.primary
-    val ambientTint = remember(summary.coverUrl, isDark, primary) {
-        summary.coverUrl?.takeIf { it.isNotBlank() }?.let {
-            CoverFluidPaletteCache.get(it, isDark)?.firstOrNull()
-        } ?: primary
+    val sheetColor = cpTrackListDrawerSheetColor()
+    val strokeColor = cpTrackListDrawerStrokeColor()
+    val shape = remember(cornerRadius) {
+        RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius)
     }
-    val highlightBorder = remember(isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (isDark) 0.18f else 0.50f),
-                Color.White.copy(alpha = if (isDark) 0.03f else 0.12f),
-            ),
-        )
-    }
-    ScrollColumn(
-        modifier = modifier.fillMaxSize().padding(
-            horizontal = 24.dp,
-            vertical = 20.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(8.dp))
-        // 桌面端宽屏大封面（208dp，extraLarge 28dp 圆角，8dp 阴影 + 柔和封面环境光晕）
-        Box(
-            modifier = Modifier.drawBehind {
-                val center = Offset(size.width / 2f, size.height * 0.52f)
-                val radius = size.maxDimension * 0.92f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to ambientTint.copy(alpha = if (isDark) 0.22f else 0.12f),
-                        0.6f to ambientTint.copy(alpha = if (isDark) 0.07f else 0.04f),
-                        1f to Color.Transparent,
-                        center = center,
-                        radius = radius,
-                    ),
-                    radius = radius,
-                    center = center,
+    val density = LocalDensity.current
+    val cornerPx = with(density) { cornerRadius.toPx() }
+    val strokePx = with(density) { 1.dp.toPx() }
+    val halfStrokePx = strokePx / 2f
+    val strokePath = remember { Path() }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .drawBehind {
+                drawRect(color = sheetColor)
+            }
+            .drawWithContent {
+                drawContent()
+                val r = cornerPx.coerceAtMost(size.width / 2f)
+                val top = halfStrokePx
+                val left = halfStrokePx
+                val right = size.width - halfStrokePx
+                strokePath.reset()
+                if (drawSideStrokes) {
+                    strokePath.moveTo(left, size.height)
+                    strokePath.lineTo(left, top + r)
+                } else {
+                    strokePath.moveTo(0f, top + r)
+                }
+                strokePath.arcTo(
+                    rect = Rect(left, top, left + r * 2f, top + r * 2f),
+                    startAngleDegrees = 180f,
+                    sweepAngleDegrees = 90f,
+                    forceMoveTo = false,
+                )
+                strokePath.lineTo(right - r, top)
+                strokePath.arcTo(
+                    rect = Rect(right - r * 2f, top, right, top + r * 2f),
+                    startAngleDegrees = 270f,
+                    sweepAngleDegrees = 90f,
+                    forceMoveTo = false,
+                )
+                if (drawSideStrokes) {
+                    strokePath.lineTo(right, size.height)
+                }
+                drawPath(
+                    path = strokePath,
+                    color = strokeColor,
+                    style = Stroke(width = strokePx),
                 )
             },
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                modifier = Modifier.size(208.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = cpNestedSurface(),
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, highlightBorder),
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    CpCoverPlaceholder(
-                        modifier = Modifier.fillMaxSize(),
-                        corner = 28.dp,
-                        animated = false,
-                    )
-                    if (!summary.coverUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = rememberCoverImageRequest(
-                                summary.coverUrl,
-                                targetSizeDp = 208.dp,
-                                placeholderBucketPx = 256,
-                            ),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+    ) {
+        content()
+    }
+}
+
+/** 大字体下缩小封面，为播放按钮留出空间。 */
+@Composable
+internal fun trackListRailCoverSize(): Dp = if (LocalDensity.current.fontScale >= 1.4f) 184.dp else 240.dp
+
+/** 歌单和专辑的展开顶栏共用。大字体时把状态和统计合并为可完整揭示的一行。 */
+@Composable
+internal fun TrackListTitleDetails(
+    title: String,
+    status: String,
+    metadata: String,
+    modifier: Modifier = Modifier,
+    statusContainer: Color = cpNestedSurface(),
+    statusContent: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier) {
+        val largeText = fontScale >= 1.3f
+        val compactMeta = largeText || maxWidth < 244.dp
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            CpAutoSizeText(
+                text = title,
+                style = if (largeText) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = if (largeText) 1 else 2,
+                emphasized = largeText,
+                minFontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (compactMeta) {
+                CpAutoSizeText(
+                    text = listOf(status, metadata).filter { it.isNotBlank() }.joinToString(" · "),
+                    minFontSize = 11.sp,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(shape = CircleShape, color = statusContainer) {
+                        CpText(
+                            text = status,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = statusContent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    if (metadata.isNotBlank()) {
+                        CpText(
+                            text = metadata,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                         )
                     }
                 }
             }
         }
-
-        Spacer(Modifier.height(4.dp))
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                CpAutoSizeText(
-                    text = summary.name,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    minFontSize = 15.sp,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (isFavorite) {
-                    Icon(
-                        Icons.Rounded.Bookmark,
-                        contentDescription = cpStrings().library.favorited,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-            val creator = summary.creatorName
-            if (!creator.isNullOrBlank()) {
-                CpText(
-                    text = creator,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                )
-            }
-            CpText(
-                text = trackCountLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-            )
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        TrackPrimaryActionRow(
-            actions = primaryActions,
-            enabled = primaryEnabled,
-            onAction = onPrimaryAction,
-        )
-        if (secondary != null && secondary.actions.isNotEmpty()) {
-            TrackSecondaryActionRow(secondary)
-        }
-        if (selectionMode) {
-            SelectionSummary(
-                selectedCount = selectedCount,
-                onToggleSelectAll = onToggleSelectAll,
-                onExitSelection = onExitSelection,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SelectionSummary(
-    selectedCount: Int,
-    onToggleSelectAll: () -> Unit,
-    onExitSelection: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val s = cpStrings()
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        CpText(
-            text = s.library.selectedCount(selectedCount),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f),
-        )
-        androidx.compose.material3.TextButton(onClick = onToggleSelectAll) { CpText(s.library.selectAll) }
-        androidx.compose.material3.TextButton(onClick = onExitSelection) { CpText(s.library.exitSelection) }
     }
 }

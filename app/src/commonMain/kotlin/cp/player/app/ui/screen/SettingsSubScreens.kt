@@ -252,6 +252,7 @@ class AppearanceSettingsScreen(
         val fixedColorPresetId by AppModel.fixedColorPresetIdFlow.collectAsState()
         val playerCoverScope by AppModel.playerCoverScopeFlow.collectAsState()
         val pureBlack by AppModel.pureBlackFlow.collectAsState()
+        val smoothCorners by AppModel.smoothCornersFlow.collectAsState()
         val bottomBarAutoHide by AppModel.bottomBarAutoHideFlow.collectAsState()
         val bottomBarStyle by AppModel.bottomBarStyleFlow.collectAsState()
         val bottomBarCompact by AppModel.bottomBarCompactFlow.collectAsState()
@@ -318,6 +319,13 @@ class AppearanceSettingsScreen(
                             searchId = "appearance_pure_black",
                         )
                     }
+                    switchItem(
+                        title = s.appearance.smoothCorners,
+                        subtitle = s.appearance.smoothCornersNote,
+                        checked = smoothCorners,
+                        onCheckedChange = AppModel::setSmoothCorners,
+                        searchId = "appearance_smooth_corners",
+                    )
                     segmentedItem(
                         title = s.appearance.colorSource,
                         subtitle = colorSource.description(s, platformAvailable),
@@ -537,6 +545,9 @@ class AppearanceSettingsScreen(
                 val playlistDoubleClickToPlay by AppModel.desktopPlaylistDoubleClickFlow.collectAsState()
                 val showDesktopDoubleClickSetting = !isMobileLike ||
                     targetSettingId == "appearance_playlist_double_click"
+                val desktopContextMenuLarge by AppModel.desktopContextMenuLargeFlow.collectAsState()
+                val showDesktopContextMenuLargeSetting = !isMobileLike ||
+                    targetSettingId == "appearance_desktop_context_menu_large"
                 TargetedSettingsSection(s.appearance.sectionContent, targetSettingId) {
                     switchItem(
                         title = s.appearance.showSongAlbum,
@@ -568,6 +579,15 @@ class AppearanceSettingsScreen(
                             checked = playlistDoubleClickToPlay,
                             onCheckedChange = AppModel::setDesktopPlaylistDoubleClick,
                             searchId = "appearance_playlist_double_click",
+                        )
+                    }
+                    if (showDesktopContextMenuLargeSetting) {
+                        switchItem(
+                            title = s.appearance.desktopContextMenuLarge,
+                            subtitle = s.appearance.desktopContextMenuLargeNote,
+                            checked = desktopContextMenuLarge,
+                            onCheckedChange = AppModel::setDesktopContextMenuLarge,
+                            searchId = "appearance_desktop_context_menu_large",
                         )
                     }
                 }

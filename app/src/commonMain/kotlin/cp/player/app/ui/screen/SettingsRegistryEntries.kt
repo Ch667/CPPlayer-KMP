@@ -86,6 +86,12 @@ internal fun generalEntries(): List<SettingsEntry> = listOf(
                     subtitleOf = { it.appearance.pureBlackNote },
                     keywords = listOf("纯黑", "oled", "amoled", "纯黑背景", "黑色", "省电", "black"),
                 )
+                item(
+                    id = "appearance_smooth_corners",
+                    titleOf = { it.appearance.smoothCorners },
+                    subtitleOf = { it.appearance.smoothCornersNote },
+                    keywords = listOf("平滑圆角", "连续圆角", "圆角", "超椭圆", "squircle", "smooth corners", "continuous corners", "corner", "shape"),
+                )
             }
             section({ it.appearance.sectionCustomBackground }) {
                 item(
@@ -262,6 +268,13 @@ internal fun generalEntries(): List<SettingsEntry> = listOf(
                     titleOf = { it.appearance.playlistDoubleClickToPlay },
                     subtitleOf = { it.appearance.playlistDoubleClickToPlayNote },
                     keywords = listOf("双击", "单击", "歌单", "焦点框", "框", "播放", "桌面", "double click", "single click", "playlist", "focus"),
+                    desktopOnly = true,
+                )
+                item(
+                    id = "appearance_desktop_context_menu_large",
+                    titleOf = { it.appearance.desktopContextMenuLarge },
+                    subtitleOf = { it.appearance.desktopContextMenuLargeNote },
+                    keywords = listOf("右键菜单", "更多菜单", "菜单放大", "放大", "行高", "桌面", "context menu", "more menu", "large menu", "enlarge"),
                     desktopOnly = true,
                 )
             }
@@ -626,7 +639,11 @@ internal fun generalEntries(): List<SettingsEntry> = listOf(
                 id = "playback_crossfade",
                 titleOf = { it.playback.sectionFade },
                 subtitleOf = { it.playback.fadeNote },
-                keywords = listOf("淡入淡出", "淡入", "淡出", "渐变", "平滑过渡", "切歌过渡", "crossfade", "fade"),
+                keywords = listOf(
+                    "交叉淡入淡出", "淡入淡出", "淡入", "淡出", "渐变", "平滑过渡", "切歌过渡",
+                    "智能混音", "自动混音", "混音", "情绪", "切入点", "bpm", "曲线",
+                    "crossfade", "fade", "smart mix", "automix",
+                ),
                 sectionOf = { it.playback.sectionFade },
             )
             item(

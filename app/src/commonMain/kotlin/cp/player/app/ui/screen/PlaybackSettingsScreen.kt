@@ -19,6 +19,7 @@ import cp.player.app.i18n.cpStrings
 import cp.player.app.platform.desktopPlatform
 import cp.player.app.platform.isAndroidPlatform
 import cp.player.app.platform.isIgnoringBatteryOptimizations
+import cp.player.app.platform.permissionRevision
 import cp.player.app.platform.requestIgnoreBatteryOptimizations
 import cp.player.app.presentation.navigation.AppRoute
 import cp.player.app.ui.component.CpRouteScaffold
@@ -72,7 +73,9 @@ class PlaybackSettingsScreen(
         // 淡入淡出配置：拖动滑杆时只改本地 draft，松手才提交（与音效页同一节奏，
         // 因为 SettingsStorage 是全量文件回写，拖一次就写一次盘会很浪费）。
         val fadePersisted by AppModel.fadeFlow.collectAsState()
-        var fadeDraft by remember { mutableStateOf(fadePersisted) }
+        var fadeDraft by remember(fadePersisted) { mutableStateOf(fadePersisted) }
+        val smartMixPlan by AppModel.playback.smartMixPlan.collectAsState()
+        val audioEffectPersisted by AppModel.audioEffectFlow.collectAsState()
         var showAutoPlayTargetDialog by remember { mutableStateOf(false) }
         var showPlaylistPicker by remember { mutableStateOf(false) }
 
@@ -87,6 +90,7 @@ class PlaybackSettingsScreen(
         // ⚠️ 桌面端「发烧」不是一个二选一的引擎，而是一个独占开关（默认关）。
         // 见 `PlaybackSessionSettings.KEY_WASAPI_EXCLUSIVE` 与 [AudioEngineSettingsScreen] 的平台对照表。
         val wasapiExclusive by AppModel.wasapiExclusiveFlow.collectAsState()
+        val effectCaps = remember(audioEngine, wasapiExclusive) { AppModel.audioEffectCapabilities() }
         val androidUsbExclusive by AppModel.androidUsbExclusiveFlow.collectAsState()
         val androidUsbAutoResume by AppModel.androidUsbAutoResumeFlow.collectAsState()
         val audioFocusConfig by AppModel.androidAudioFocusFlow.collectAsState()
@@ -186,6 +190,35 @@ class PlaybackSettingsScreen(
                             index = index,
                             total = total,
                         )
+                    }
+                    item { index, total ->
+                        val tempoPitch by AppModel.tempoPitchFlow.collectAsState()
+                        val tempoBadge = if (tempoPitch.isDefault) {
+                            cp.player.core.playback.PlaybackTempoPitch.formatSpeedPreset(tempoPitch.clampedSpeed)
+                        } else {
+                            val speedPart = cp.player.core.playback.PlaybackTempoPitch.formatSpeed(tempoPitch.clampedSpeed)
+                            if (kotlin.math.abs(tempoPitch.clampedSemitones) >= 0.05f) {
+                                "$speedPart · ${cp.player.core.playback.PlaybackTempoPitch.formatSemitones(tempoPitch.clampedSemitones)}st"
+                            } else {
+                                speedPart
+                            }
+                        }
+                        var showSpeedDialog by remember { mutableStateOf(false) }
+                        SettingsClickItem(
+                            title = s.player.playbackSpeed,
+                            modifier = Modifier.settingsSearchTarget("playback_speed_pitch", targetSettingId),
+                            subtitle = s.player.playbackSpeedNote,
+                            trailingContent = { SettingsBadge(tempoBadge) },
+                            showChevron = true,
+                            onClick = { showSpeedDialog = true },
+                            index = index,
+                            total = total,
+                        )
+                        if (showSpeedDialog) {
+                            cp.player.app.ui.component.PlaybackSpeedDialog(
+                                onDismiss = { showSpeedDialog = false },
+                            )
+                        }
                     }
                 }
 
@@ -510,7 +543,7 @@ class PlaybackSettingsScreen(
                     SettingsNote("$presetDesc\n${s.playback.audioFocusEngineNote}")
                 }
 
-                // 3. 播放控制与过渡（未启用淡入淡出时折叠时长滑杆）
+                // 3. 交叉淡入淡出与算法智能混音（未启用交叉淡入淡出时折叠子项）
                 fun commitFade(next: cp.player.core.playback.FadeConfig) {
                     // 单一开关必须两段同时生效：旧版允许只开一半，
                     // 这里顺手规整，避免“开关开着却只淡出”。
@@ -524,6 +557,13 @@ class PlaybackSettingsScreen(
                     fadeDraft = normalized
                     AppModel.setFade(normalized)
                 }
+                val curveOptions = listOf(
+                    cp.player.core.playback.MixCurve.AUTO to s.playback.mixCurveAuto,
+                    cp.player.core.playback.MixCurve.EQUAL_POWER to s.playback.mixCurveEqualPower,
+                    cp.player.core.playback.MixCurve.LINEAR to s.playback.mixCurveLinear,
+                    cp.player.core.playback.MixCurve.SQRT to s.playback.mixCurveSqrt,
+                    cp.player.core.playback.MixCurve.S_CURVE to s.playback.mixCurveSCurve,
+                )
                 SettingsDynamicSection(s.playback.sectionFade) {
                     item { index, total ->
                         SettingsSwitchItem(
@@ -540,9 +580,55 @@ class PlaybackSettingsScreen(
                     }
                     if (fadeDraft.enabled) {
                         item { index, total ->
+                            SettingsSwitchItem(
+                                title = s.playback.smartMixToggle,
+                                subtitle = s.playback.smartMixNote,
+                                checked = fadeDraft.smartMixEnabled,
+                                onCheckedChange = { enabled ->
+                                    commitFade(fadeDraft.copy(smartMixEnabled = enabled))
+                                },
+                                index = index,
+                                total = total,
+                            )
+                        }
+                        item { index, total ->
+                            SettingsSwitchItem(
+                                title = s.playback.crossfadeEnhancedToggle,
+                                subtitle = s.playback.crossfadeEnhancedNote,
+                                checked = fadeDraft.crossfadeEnhanced,
+                                onCheckedChange = { enabled ->
+                                    commitFade(fadeDraft.copy(crossfadeEnhanced = enabled))
+                                },
+                                index = index,
+                                total = total,
+                            )
+                        }
+                        item { index, total ->
+                            val selectedCurveIdx = curveOptions
+                                .indexOfFirst { it.first == fadeDraft.curve }
+                                .coerceAtLeast(0)
+                            SettingsDropdownItem(
+                                title = s.playback.mixCurveTitle,
+                                subtitle = s.playback.mixCurveNote,
+                                options = curveOptions.map { it.second },
+                                selectedIndex = selectedCurveIdx,
+                                onSelect = { idx ->
+                                    val chosen = curveOptions.getOrNull(idx)?.first
+                                        ?: cp.player.core.playback.MixCurve.AUTO
+                                    commitFade(fadeDraft.copy(curve = chosen))
+                                },
+                                index = index,
+                                total = total,
+                            )
+                        }
+                        item { index, total ->
                             SettingsSliderItem(
                                 title = s.playback.fadeDuration,
-                                subtitle = s.playback.fadeDurationNote,
+                                subtitle = if (fadeDraft.smartMixEnabled) {
+                                    s.playback.fadeDurationSmartNote
+                                } else {
+                                    s.playback.fadeDurationNote
+                                },
                                 value = fadeDraft.durationMs.toFloat(),
                                 valueLabel = fadeDurationLabel(s, fadeDraft.durationMs),
                                 valueRange = cp.player.core.playback.FadeConfig.MIN_DURATION_MS.toFloat()..
@@ -560,6 +646,52 @@ class PlaybackSettingsScreen(
                             )
                         }
                     }
+                    if (effectCaps.supportsLoudnessContour) {
+                        item { index, total ->
+                            SettingsSwitchItem(
+                                title = s.audioEffect.loudnessContourEnabled,
+                                subtitle = s.audioEffect.loudnessContourFadeAwareNote,
+                                checked = audioEffectPersisted.enabled && audioEffectPersisted.enhancement.loudnessContourEnabled,
+                                onCheckedChange = { enabled ->
+                                    val nextEnh = audioEffectPersisted.enhancement.copy(
+                                        loudnessContourEnabled = enabled,
+                                        loudnessContourDynamic = true,
+                                        loudnessContourFadeAware = true,
+                                    )
+                                    val updated = audioEffectPersisted.copy(enhancement = nextEnh)
+                                    AppModel.setAudioEffect(updated.copy(enabled = updated.anyFeatureEnabled))
+                                },
+                                index = index,
+                                total = total,
+                            )
+                        }
+                    }
+                }
+                if (fadeDraft.enabled && fadeDraft.smartMixEnabled) {
+                    val plan = smartMixPlan
+                    val noteText = if (plan == null) {
+                        s.playback.smartMixPlanIdle
+                    } else {
+                        val curBpm = plan.effectiveBpmCurrent?.toInt()?.let { "$it BPM" } ?: "-- BPM"
+                        val nextBpm = plan.effectiveBpmNext?.toInt()?.let { "$it BPM" } ?: "-- BPM"
+                        val moodPct = (plan.moodAffinity * 100f).toInt()
+                        val sourceLabel = if (
+                            plan.currentProfile.source == cp.player.core.playback.smartmix.AnalysisSource.AUDIO_PCM ||
+                            plan.nextProfile.source == cp.player.core.playback.smartmix.AnalysisSource.AUDIO_PCM
+                        ) {
+                            s.playback.smartMixSourcePcm
+                        } else {
+                            s.playback.smartMixSourceMeta
+                        }
+                        val outSec = ((plan.fadeOutStartMs / 100L) / 10.0)
+                        val inSec = ((plan.fadeInStartOffsetMs / 100L) / 10.0)
+                        val isZh = s.playback.smartMixToggle.any { it.code in 0x4E00..0x9FFF }
+                        val curMood = smartMixMoodLabel(plan.currentProfile.mood, isZh)
+                        val nextMood = smartMixMoodLabel(plan.nextProfile.mood, isZh)
+                        val cueLabel = if (isZh) "切出 ${outSec}s / 切入 +${inSec}s" else "Out ${outSec}s / In +${inSec}s"
+                        "${plan.reason}\n$curBpm → $nextBpm · $curMood → $nextMood ($moodPct%) · $cueLabel · $sourceLabel"
+                    }
+                    SettingsNote(noteText)
                 }
 
                 SettingsSection(s.playback.sectionLastPlayback) {
@@ -657,7 +789,8 @@ class PlaybackSettingsScreen(
                 if (isAndroidPlatform()) {
                     SettingsSection(s.playback.sectionBackground) {
                         val scope = rememberCoroutineScope()
-                        var batteryIgnored by remember {
+                        val permRev by permissionRevision.collectAsState()
+                        var batteryIgnored by remember(permRev) {
                             mutableStateOf(isIgnoringBatteryOptimizations())
                         }
                         SettingsClickItem(
@@ -743,4 +876,17 @@ private fun fadeDurationLabel(
     val tenths = (ms / 100f).toInt()
     val text = if (tenths % 10 == 0) "${tenths / 10}" else "${tenths / 10}.${tenths % 10}"
     return s.playback.fadeDurationSeconds(text)
+}
+
+private fun smartMixMoodLabel(
+    mood: cp.player.core.playback.smartmix.TrackMood,
+    isZh: Boolean,
+): String = when (mood) {
+    cp.player.core.playback.smartmix.TrackMood.CALM -> if (isZh) "舒缓" else "Calm"
+    cp.player.core.playback.smartmix.TrackMood.MELANCHOLIC -> if (isZh) "忧郁" else "Melancholic"
+    cp.player.core.playback.smartmix.TrackMood.WARM -> if (isZh) "温暖" else "Warm"
+    cp.player.core.playback.smartmix.TrackMood.ENERGETIC -> if (isZh) "动感" else "Energetic"
+    cp.player.core.playback.smartmix.TrackMood.EUPHORIC -> if (isZh) "欢快高能" else "Euphoric"
+    cp.player.core.playback.smartmix.TrackMood.INTENSE -> if (isZh) "强烈" else "Intense"
+    cp.player.core.playback.smartmix.TrackMood.NEUTRAL -> if (isZh) "均衡" else "Neutral"
 }

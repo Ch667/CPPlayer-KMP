@@ -108,6 +108,8 @@ fun CpTheme(
      * 各款字体的单独开关状态（对应 [AppFontFace]），未显式指定时默认全部开启。
      */
     fontFaceEnabled: Map<AppFontFace, Boolean> = defaultFontFaceEnabledMap,
+    /** 是否启用连续曲率平滑圆角（同时控制 `MaterialTheme.shapes` 与 [LocalSmoothCornersEnabled]）。 */
+    smoothCorners: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -220,6 +222,7 @@ fun CpTheme(
         LocalThemeMode provides themeMode,
         LocalIsDarkTheme provides dark,
         LocalPureBlack provides (dark && pureBlack),
+        LocalSmoothCornersEnabled provides smoothCorners,
         LocalAppFontFamilies provides appFontFamilies,
     ) {
         // Expressive 主题：相对普通 `MaterialTheme` 的差别就是注入 `MotionScheme`，
@@ -232,7 +235,7 @@ fun CpTheme(
             colorScheme = colorScheme,
             motionScheme = motionScheme,
             typography = typography,
-            shapes = AppShapes,
+            shapes = if (smoothCorners) SmoothAppShapes else AppShapes,
         ) {
             // 移动端/移动预览全局关闭水波纹，把按压反馈交给形状变形、缩放与挤让；
             // 桌面端保留极轻的 hover/focus 反馈同时淡化点击波纹。
@@ -298,16 +301,16 @@ internal fun ColorScheme.withPureBlackSurfaces(): ColorScheme {
     fun oledStep(gray: Int, tint: Float): Color =
         lerp(Color(gray, gray, gray), primary, tint)
 
-    val highest = oledStep(0x21, 0.045f)
+    val highest = oledStep(0x1C, 0.028f)
     return copy(
         surface = Color.Black,
         background = Color.Black,
         surfaceDim = Color.Black,
-        surfaceBright = oledStep(0x2B, 0.05f),
+        surfaceBright = oledStep(0x24, 0.032f),
         surfaceContainerLowest = Color.Black,
-        surfaceContainerLow = oledStep(0x0A, 0.02f),
-        surfaceContainer = oledStep(0x11, 0.03f),
-        surfaceContainerHigh = oledStep(0x19, 0.04f),
+        surfaceContainerLow = oledStep(0x08, 0.012f),
+        surfaceContainer = oledStep(0x0E, 0.018f),
+        surfaceContainerHigh = oledStep(0x15, 0.024f),
         surfaceContainerHighest = highest,
         // M3 要求 surfaceVariant 与 surfaceContainerHighest 等值（前者已弃用，只是别名）。
         // 不等值会让仍在读 surfaceVariant 的旧代码比同页其它容器暗一档。

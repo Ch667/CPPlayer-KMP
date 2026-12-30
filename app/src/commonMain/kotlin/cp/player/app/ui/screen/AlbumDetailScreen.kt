@@ -1,10 +1,8 @@
 package cp.player.app.ui.screen
 
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,17 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Deselect
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -51,14 +44,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
@@ -87,13 +74,11 @@ import cp.player.app.ui.component.CpContextMenuItem
 import cp.player.app.ui.component.CpHoverReveal
 import cp.player.app.ui.component.CpIconSize
 import cp.player.app.ui.component.CpPlaylistHeroSkeleton
-import cp.player.app.ui.component.CpSectionHeaderSkeleton
 import cp.player.app.ui.component.CpSelectionTopAppBar
 import cp.player.app.ui.component.CpSkeletonCaption
 import cp.player.app.ui.component.CpSongRowSkeleton
 import cp.player.app.ui.component.CpSpacing
 import cp.player.app.ui.component.CpText
-import cp.player.app.ui.component.CpTopAppBar
 import cp.player.app.ui.component.CpTopBarActionButton
 import cp.player.app.ui.component.LazyScrollColumn
 import cp.player.app.ui.component.LocalCustomInterfaceBackgroundActive
@@ -101,7 +86,6 @@ import cp.player.app.ui.component.LocalMiniPlayerTailSpace
 import cp.player.app.ui.component.LocalShellTopBarHost
 import cp.player.app.ui.component.LocalWindowChromeActive
 import cp.player.app.ui.component.ScrollColumn
-import cp.player.app.ui.component.SectionHeader
 import cp.player.app.ui.component.SmartScrollActionPill
 import cp.player.app.ui.component.SongDetailInfoDialog
 import cp.player.app.ui.component.SongItem
@@ -111,6 +95,7 @@ import cp.player.app.ui.component.TopBarAction
 import cp.player.app.ui.component.TrackSelectionFloatingBar
 import cp.player.app.ui.component.albumContextMenuItems
 import cp.player.app.ui.component.albumShareText
+import cp.player.app.ui.component.desktopScrollbarGutter
 import cp.player.app.ui.component.epochMillisToYear
 import cp.player.app.ui.component.rememberBackContextMenuItem
 import cp.player.app.ui.component.rememberConfirmState
@@ -118,11 +103,11 @@ import cp.player.app.ui.component.rememberCpListDetailPaneScaffoldNavigator
 import cp.player.app.ui.component.rememberSmartLazyListState
 import cp.player.app.ui.component.smartScrollHighlight
 import cp.player.app.ui.component.songShareText
+import cp.player.app.ui.component.uniqueLazyKeys
 import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.app.ui.navigation.RoutePage
 import cp.player.app.ui.navigation.pageModel
 import cp.player.app.ui.theme.CpMotion
-import cp.player.app.ui.theme.cpCardSurface
 import cp.player.app.ui.theme.cpNestedSurface
 import cp.player.app.ui.theme.cpPageSurface
 import cp.player.app.ui.util.CoverPrefetcher
@@ -142,8 +127,8 @@ import kotlinx.coroutines.launch
  *
  * 桌面展开态与歌单详情（`PlaylistDetailLayouts`）对齐为双栏：
  * 左栏居中大封面 + 标题与元信息药丸 + 双胶囊播放组 + M3E 表现性操作簇；
- * 右栏小顶栏 + 曲目列表。
- * 移动端与歌单详情（`PlaylistDetailScreen.NarrowLayout`）对齐：
+ * 右栏大圆角抽屉式歌曲容器（不显示「曲目」字样，仅保留轻量元数据行）。
+ * 移动端与歌单详情（[PlaylistNarrowScaffold]）对齐：
  * `TwoRows` 可折叠顶栏（封面 / 标题 / 收藏状态 / 发行信息 + 伸缩搜索栏）+ 紧凑操作区 + 曲目列表。
  */
 class AlbumDetailScreen(
@@ -321,6 +306,16 @@ private fun AlbumDetailContent(
     val validArtistResId = detail?.artistResourceId?.takeIf { it.isNotBlank() && it != "0" }
         ?: detail?.artistId?.takeIf { it > 0L }?.toString()
     val validArtistId = detail?.artistId?.takeIf { it > 0L }
+    val creditedArtists = androidx.compose.runtime.remember(allTracks, validArtistResId) {
+        val credits = allTracks.flatMap { it.artists }.filter { it.resourceId.isNotBlank() && it.resourceId != "0" }
+        credits.groupBy { it.resourceId }.values.map { group ->
+            group.firstOrNull { !it.avatarUrl.isNullOrBlank() } ?: group.first()
+        }.sortedByDescending { it.resourceId == validArtistResId }
+    }
+    val choosingCredit = androidx.compose.runtime.remember(albumId) { androidx.compose.runtime.mutableStateOf(false) }
+    if (choosingCredit.value) cp.player.app.ui.component.ArtistChoiceSheet(creditedArtists, { choosingCredit.value = false }) { artist ->
+        navigator.push(AppRoute.UserProfile(artist.id, artist.name, artist.resourceId))
+    }
     val albumActions = detail?.let { currentDetail ->
         AlbumMenuActions(
             isFavorite = state.isFavorite,
@@ -343,7 +338,9 @@ private fun AlbumDetailContent(
             },
             onAddToQueue = if (allTracks.isNotEmpty()) queueAll else null,
             onDownload = if (allTracks.isNotEmpty()) confirmDownloadAll else null,
-            onOpenArtist = if (validArtistResId != null) {
+            onOpenArtist = if (creditedArtists.size > 1) {
+                { choosingCredit.value = true }
+            } else if (validArtistResId != null) {
                 {
                     navigator.push(
                         AppRoute.UserProfile(
@@ -371,7 +368,17 @@ private fun AlbumDetailContent(
         }
     }
 
-    val narrowHeaderCount = (if (!state.selectionMode) 1 else 0) + 1
+    val trackListSubtitle = when {
+        allTracks.isEmpty() -> state.error ?: s.album.noPlayableTracks
+        searchQuery.isNotBlank() -> "${filteredTracks.size} / ${allTracks.size}"
+        else -> s.album.albumMeta(allTracks.size, formatTimeMs(totalDurationMs))
+    }
+    val narrowTrackListSubtitle = when {
+        allTracks.isEmpty() -> state.error ?: s.album.noPlayableTracks
+        searchQuery.isNotBlank() -> "${filteredTracks.size} / ${allTracks.size}"
+        else -> null
+    }
+    val narrowHeaderCount = (if (!state.selectionMode) 1 else 0) + (if (narrowTrackListSubtitle != null) 1 else 0)
     val detailHeaderCount = if (isSearchActive) 1 else 0
     val trackKeys = remember(filteredTracks) { filteredTracks.map { it.id } }
     val albumReady = !state.loading && detail != null
@@ -393,7 +400,7 @@ private fun AlbumDetailContent(
     val detailListState = detailSmartScroll.listState
     LaunchedEffect(isSearchActive) {
         if (isSearchActive) {
-            runCatching { detailListState.animateScrollToItem(0) }
+            detailListState.animateScrollToItem(0)
         }
     }
 
@@ -428,26 +435,23 @@ private fun AlbumDetailContent(
         )
     }
 
-    val trackListSubtitle = when {
-        allTracks.isEmpty() -> state.error ?: s.album.noPlayableTracks
-        searchQuery.isNotBlank() -> "${filteredTracks.size} / ${allTracks.size}"
-        else -> s.album.albumMeta(allTracks.size, formatTimeMs(totalDurationMs))
-    }
-
-    val albumTrackRows: LazyListScope.() -> Unit = {
+    val albumTrackRows: LazyListScope.(firstItemTopPadding: Dp) -> Unit = { firstItemTopPadding ->
         if (filteredTracks.isEmpty()) {
             item(key = "album-empty-state") {
-                ContentState(
-                    title = s.album.emptyTracks,
-                    message = if (searchQuery.isNotBlank()) {
-                        s.album.noSearchMatch(searchQuery)
-                    } else {
-                        state.error ?: s.album.emptyTracksNote
-                    },
-                )
+                Box(Modifier.fillMaxWidth().padding(top = firstItemTopPadding)) {
+                    ContentState(
+                        title = s.album.emptyTracks,
+                        message = if (searchQuery.isNotBlank()) {
+                            s.album.noSearchMatch(searchQuery)
+                        } else {
+                            state.error ?: s.album.emptyTracksNote
+                        },
+                    )
+                }
             }
         } else {
-            items(filteredTracks.size, key = { filteredTracks[it].id }) { index ->
+            val trackKeys = uniqueLazyKeys(filteredTracks) { it.id }
+            items(filteredTracks.size, key = { trackKeys[it] }) { index ->
                 val track = filteredTracks[index]
                 val trackBareId = track.id.substringAfterLast('/')
                 SongItem(
@@ -459,6 +463,7 @@ private fun AlbumDetailContent(
                     isSelected = track.id in state.selectedIds,
                     modifier = Modifier
                         .animateItem()
+                        .padding(top = if (index == 0) firstItemTopPadding else 0.dp)
                         .smartScrollHighlight(
                             narrowSmartScroll.highlightedItemKey == track.id ||
                                 detailSmartScroll.highlightedItemKey == track.id,
@@ -486,7 +491,14 @@ private fun AlbumDetailContent(
     val allSelected = allTracks.isNotEmpty() && allTracks.all { it.id in state.selectedIds }
     val miniTail = LocalMiniPlayerTailSpace.current.coerceAtLeast(0.dp)
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(0.dp)
-    val floatingBottomOffset = (navInset + if (miniTail > 0.dp) miniTail + 8.dp else 16.dp).coerceAtLeast(0.dp)
+    // 窄屏外层由 AppScaffold 统一消费 navigationBars inset，避免多选悬浮条底部重复留白。
+    val narrowFloatingBottomOffset = (if (miniTail > 0.dp) miniTail + 8.dp else 16.dp).coerceAtLeast(0.dp)
+    val detailFloatingBottomOffset = (navInset + if (miniTail > 0.dp) miniTail + 8.dp else 16.dp).coerceAtLeast(0.dp)
+    val detailEndPadding = if (desktopScrollbarGutter > 0.dp) {
+        (CpSpacing.pageHorizontal - desktopScrollbarGutter).coerceAtLeast(12.dp)
+    } else {
+        CpSpacing.pageHorizontal
+    }
     val selectionExtraBottom by animateDpAsState(
         targetValue = if (state.selectionMode) 76.dp else 0.dp,
         animationSpec = CpMotion.spatial(),
@@ -555,7 +567,6 @@ private fun AlbumDetailContent(
                         favoritePending = state.favoritePending,
                         allTracks = allTracks,
                         filteredTracks = filteredTracks,
-                        totalDurationMs = totalDurationMs,
                         selectionMode = state.selectionMode,
                         selectedIds = state.selectedIds,
                         allSelected = allSelected,
@@ -575,13 +586,13 @@ private fun AlbumDetailContent(
                         onDownloadAll = confirmDownloadAll,
                         onMore = { showAlbumSheet = true },
                         onOpenArtist = albumActions?.onOpenArtist,
-                        trackListSubtitle = trackListSubtitle,
+                        trackListSubtitle = narrowTrackListSubtitle,
                         listState = narrowListState,
                         smartScrollPill = narrowSmartScroll.activePill,
                         onTriggerPill = narrowSmartScroll::triggerPill,
                         onDismissPill = narrowSmartScroll::dismissPill,
                         safeSelectionExtra = safeSelectionExtra,
-                        floatingBottomOffset = floatingBottomOffset,
+                        floatingBottomOffset = narrowFloatingBottomOffset,
                         onQueueSelected = queueSelectedTracks,
                         onDownloadSelected = downloadSelectedTracks,
                         onAddSelectedToPlaylist = { addToPlaylistIds = state.selectedIds.toList() },
@@ -591,7 +602,7 @@ private fun AlbumDetailContent(
                     when {
                         state.loading && detail == null -> ScrollColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             CpSkeletonCaption(s.album.loadingNote)
@@ -608,8 +619,8 @@ private fun AlbumDetailContent(
                             ScrollColumn(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(12.dp),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
+                                    .padding(start = 12.dp, top = 12.dp, end = 8.dp, bottom = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 autoHideScrollbar = true,
                             ) {
@@ -642,18 +653,18 @@ private fun AlbumDetailContent(
             },
             detailPane = {
                 when {
-                    state.loading && detail == null -> Column(Modifier.fillMaxSize()) {
-                        CpTopAppBar(
-                            title = { CpText(s.album.tracks, maxLines = 1) },
-                            style = CpAppBarStyle.Small,
-                            windowInsets = WindowInsets(0, 0, 0, 0),
-                        )
+                    state.loading && detail == null -> TrackListDrawerSurface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 12.dp, end = 16.dp),
+                    ) {
                         ScrollColumn(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 start = CpSpacing.pageHorizontal,
-                                end = CpSpacing.pageHorizontal,
-                                bottom = CpSpacing.formBottomInset,
+                                end = detailEndPadding,
+                                top = 24.dp,
+                                bottom = 96.dp,
                             ),
                             verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
                         ) {
@@ -668,43 +679,61 @@ private fun AlbumDetailContent(
                         onAction = { model.load(albumId, fallback) },
                     )
                     else -> Box(Modifier.fillMaxSize()) {
-                        Column(Modifier.fillMaxSize()) {
-                            if (state.selectionMode) {
-                                CpSelectionTopAppBar(
-                                    selectedCount = state.selectedIds.size,
-                                    onExitSelection = { model.exitSelection() },
-                                    windowInsets = WindowInsets(0, 0, 0, 0),
-                                )
-                            } else {
-                                CpTopAppBar(
-                                    title = { CpText(s.album.tracks, maxLines = 1) },
-                                    subtitle = { CpText(trackListSubtitle, maxLines = 1) },
-                                    style = CpAppBarStyle.Small,
-                                    windowInsets = WindowInsets(0, 0, 0, 0),
-                                )
-                            }
-                            LazyScrollColumn(
-                                state = detailListState,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                contentPadding = PaddingValues(
-                                    start = CpSpacing.pageHorizontal,
-                                    end = CpSpacing.pageHorizontal,
-                                    bottom = CpSpacing.formBottomInset + safeSelectionExtra,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
-                                scrollbarBottomPadding = safeSelectionExtra,
-                            ) {
-                                if (isSearchActive) {
-                                    item(key = "album-search-bar") {
-                                        AlbumInlineSearchBar(
-                                            query = searchQuery,
-                                            onQueryChange = { searchQuery = it },
-                                            resultCount = filteredTracks.size,
-                                            onClose = toggleSearch,
+                        TrackListDrawerSurface(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = 12.dp, end = 16.dp),
+                        ) {
+                            Column(Modifier.fillMaxSize()) {
+                                if (state.selectionMode) {
+                                    CpSelectionTopAppBar(
+                                        selectedCount = state.selectedIds.size,
+                                        onExitSelection = { model.exitSelection() },
+                                        windowInsets = WindowInsets(0, 0, 0, 0),
+                                    )
+                                } else {
+                                    // 专辑右栏不再展示「曲目」标题，仅保留轻量元数据行作为抽屉顶部呼吸区。
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        CpText(
+                                            text = trackListSubtitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
                                         )
                                     }
                                 }
-                                albumTrackRows()
+                                LazyScrollColumn(
+                                    state = detailListState,
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    contentPadding = PaddingValues(
+                                        start = CpSpacing.pageHorizontal,
+                                        end = detailEndPadding,
+                                        top = 4.dp,
+                                        bottom = 96.dp + safeSelectionExtra,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
+                                    scrollbarBottomPadding = safeSelectionExtra,
+                                ) {
+                                    if (isSearchActive) {
+                                        item(key = "album-search-bar") {
+                                            TrackListInlineSearchBar(
+                                                query = searchQuery,
+                                                onQueryChange = { searchQuery = it },
+                                                resultCount = filteredTracks.size,
+                                                onClose = toggleSearch,
+                                                hint = s.album.searchAlbum,
+                                                resultLabel = s.album.trackCount(filteredTracks.size),
+                                                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                                            )
+                                        }
+                                    }
+                                    albumTrackRows(0.dp)
+                                }
                             }
                         }
                         TrackSelectionFloatingBar(
@@ -718,7 +747,7 @@ private fun AlbumDetailContent(
                             onAddSelectedToPlaylist = { addToPlaylistIds = state.selectedIds.toList() },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = floatingBottomOffset),
+                                .padding(bottom = detailFloatingBottomOffset),
                         )
                         SmartScrollActionPill(
                             pill = detailSmartScroll.activePill,
@@ -806,7 +835,6 @@ private fun AlbumNarrowLayout(
     favoritePending: Boolean,
     allTracks: List<TrackSummary>,
     filteredTracks: List<TrackSummary>,
-    totalDurationMs: Long,
     selectionMode: Boolean,
     selectedIds: Set<String>,
     allSelected: Boolean,
@@ -826,7 +854,7 @@ private fun AlbumNarrowLayout(
     onDownloadAll: () -> Unit,
     onMore: () -> Unit,
     onOpenArtist: (() -> Unit)?,
-    trackListSubtitle: String,
+    trackListSubtitle: String?,
     listState: androidx.compose.foundation.lazy.LazyListState,
     smartScrollPill: cp.player.app.ui.component.SmartScrollPill?,
     onTriggerPill: () -> Unit,
@@ -836,7 +864,7 @@ private fun AlbumNarrowLayout(
     onQueueSelected: () -> Unit,
     onDownloadSelected: () -> Unit,
     onAddSelectedToPlaylist: () -> Unit,
-    trackRows: LazyListScope.() -> Unit,
+    trackRows: LazyListScope.(firstItemTopPadding: Dp) -> Unit,
 ) {
     val s = cpStrings()
     val windowChromeActive = LocalWindowChromeActive.current
@@ -863,23 +891,13 @@ private fun AlbumNarrowLayout(
     }
     val topBarState = rememberTopAppBarState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(state = topBarState)
-    val searchProgress by animateFloatAsState(
-        targetValue = if (isSearchActive) 1f else 0f,
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "albumTopBarSearch",
-    )
+    val narrowEndPadding = (CpSpacing.pageHorizontal - desktopScrollbarGutter).coerceAtLeast(10.dp)
     val statusLabel = if (isFavorite) s.album.favoriteAlbumActive else s.album.fallbackTitle
     val statusContainer = if (isFavorite) MaterialTheme.colorScheme.primaryContainer else cpNestedSurface()
     val statusContent = if (isFavorite) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val hasNavigationIcon = selectionMode || !windowChromeActive
-        val retainedSelectWidth = 44.dp
-        val searchExpandedWidth = minOf(
-            maxWidth - (if (hasNavigationIcon) 56.dp else 16.dp) - retainedSelectWidth - 20.dp,
-            400.dp,
-        ).coerceAtLeast(160.dp)
-
+        val topBarWidth = maxWidth
         AppScaffold(
             title = {
                 if (selectionMode) {
@@ -911,41 +929,14 @@ private fun AlbumNarrowLayout(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        Column(
+                        TrackListTitleDetails(
+                            title = albumTitle,
+                            status = statusLabel,
+                            metadata = albumMetaSummary,
+                            statusContainer = statusContainer,
+                            statusContent = statusContent,
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            CpAutoSizeText(
-                                text = albumTitle,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 2,
-                                minFontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Surface(shape = CircleShape, color = statusContainer) {
-                                    CpText(
-                                        text = statusLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = statusContent,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                                if (albumMetaSummary.isNotBlank()) {
-                                    CpText(
-                                        text = albumMetaSummary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
                 } else {
                     CpAutoSizeText(
@@ -996,71 +987,20 @@ private fun AlbumNarrowLayout(
                             ),
                         )
                     } else {
-                        PlaylistTopBarSearchBar(
+                        TrackListTopBarActions(
+                            maxWidth = topBarWidth,
+                            hasNavigationIcon = !windowChromeActive,
                             query = searchQuery,
                             onQueryChange = onSearchQueryChange,
                             isActive = isSearchActive,
                             onToggleActive = onToggleSearch,
                             resultCount = filteredTracks.size,
-                            expandedWidth = searchExpandedWidth,
-                            progress = searchProgress,
-                            searchContentDescription = s.common.search,
+                            selectionLabel = s.library.multiSelect,
+                            onToggleSelection = onToggleSelection,
+                            onMore = onMore,
                             hint = s.album.searchAlbum,
                             countLabel = s.album::trackCount,
-                            clearContentDescription = s.library.trackSearchClear,
-                            closeContentDescription = s.library.trackSearchClose,
                         )
-                        val moreSlotWidth = 44.dp * (1f - searchProgress)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .width(retainedSelectWidth + moreSlotWidth)
-                                .clipToBounds(),
-                        ) {
-                            Spacer(Modifier.width(4.dp))
-                            CpTopBarActionButton(
-                                action = TopBarAction(
-                                    icon = {
-                                        Icon(
-                                            imageVector = CpAppBarIcons.SelectAll,
-                                            contentDescription = s.library.multiSelect,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    },
-                                    onClick = onToggleSelection,
-                                ),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(moreSlotWidth)
-                                    .clipToBounds()
-                                    .graphicsLayer {
-                                        alpha = (1f - searchProgress * 1.5f).coerceIn(0f, 1f)
-                                        scaleX = 1f - searchProgress * 0.08f
-                                        scaleY = 1f - searchProgress * 0.08f
-                                    },
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.requiredWidth(44.dp),
-                                ) {
-                                    Spacer(Modifier.width(4.dp))
-                                    CpTopBarActionButton(
-                                        action = TopBarAction(
-                                            icon = {
-                                                Icon(
-                                                    imageVector = CpAppBarIcons.MoreVert,
-                                                    contentDescription = s.library.moreOptions,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            },
-                                            onClick = onMore,
-                                        ),
-                                        enabled = searchProgress < 0.5f,
-                                    )
-                                }
-                            }
-                        }
                     }
                 } else if (detail != null && !selectionMode) {
                     CpTopBarActionButton(
@@ -1081,18 +1021,40 @@ private fun AlbumNarrowLayout(
             when {
                 loading && detail == null -> ScrollColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = CpSpacing.pageHorizontal,
-                        end = CpSpacing.pageHorizontal,
-                        bottom = CpSpacing.formBottomInset,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
+                    contentPadding = PaddingValues(top = 0.dp, bottom = 0.dp),
                 ) {
-                    CpSkeletonCaption(s.album.loadingNote)
-                    CpPlaylistHeroSkeleton()
-                    Spacer(Modifier.height(8.dp))
-                    CpSectionHeaderSkeleton(titleWidth = 64.dp, subtitleWidth = 150.dp, trailing = false)
-                    CpSongRowSkeleton(rows = 8)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = CpSpacing.pageHorizontal,
+                                end = narrowEndPadding,
+                                top = 14.dp,
+                                bottom = 16.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
+                    ) {
+                        CpSkeletonCaption(s.album.loadingNote)
+                        CpPlaylistHeroSkeleton()
+                    }
+                    TrackListDrawerSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        drawSideStrokes = false,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = CpSpacing.pageHorizontal,
+                                    end = narrowEndPadding,
+                                    top = 20.dp,
+                                    bottom = 96.dp,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
+                        ) {
+                            CpSongRowSkeleton(rows = 8)
+                        }
+                    }
                 }
                 detail == null -> ContentState(
                     title = s.album.notOpened,
@@ -1102,13 +1064,23 @@ private fun AlbumNarrowLayout(
                     onAction = onRetry,
                 )
                 else -> Box(Modifier.fillMaxSize()) {
+                    val drawerFirstItemTop = if (selectionMode) 24.dp else 20.dp
+                    val hasSubtitleHeader = trackListSubtitle != null
                     LazyScrollColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .trackListDrawerBackdrop(
+                                listState = listState,
+                                heroKey = if (!selectionMode) "album-compact-hero" else null,
+                                topGap = 6.dp,
+                            ),
                         contentPadding = PaddingValues(
                             start = CpSpacing.pageHorizontal,
-                            end = CpSpacing.pageHorizontal,
-                            bottom = CpSpacing.formBottomInset + safeSelectionExtra,
+                            end = narrowEndPadding,
+                            // top 置 0 交由首项内部控制，使 drawBehind 与 visibleItemsInfo.offset 对齐。
+                            top = 0.dp,
+                            bottom = 96.dp + safeSelectionExtra,
                         ),
                         verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
                         scrollbarBottomPadding = safeSelectionExtra,
@@ -1118,7 +1090,6 @@ private fun AlbumNarrowLayout(
                                 AlbumCompactHero(
                                     detail = detail,
                                     trackCount = allTracks.size,
-                                    totalDurationMs = totalDurationMs,
                                     isFavorite = isFavorite,
                                     favoritePending = favoritePending,
                                     onToggleFavorite = onToggleFavorite,
@@ -1131,14 +1102,23 @@ private fun AlbumNarrowLayout(
                                 )
                             }
                         }
-                        item(key = "album-tracks-header") {
-                            SectionHeader(
-                                title = s.album.tracks,
-                                supportingText = trackListSubtitle,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
+                        if (hasSubtitleHeader) {
+                            item(key = "album-tracks-subtitle") {
+                                CpText(
+                                    text = trackListSubtitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(
+                                        start = 4.dp,
+                                        end = 4.dp,
+                                        top = drawerFirstItemTop,
+                                        bottom = 8.dp,
+                                    ),
+                                )
+                            }
                         }
-                        trackRows()
+                        trackRows(if (hasSubtitleHeader) 0.dp else drawerFirstItemTop)
                     }
                     TrackSelectionFloatingBar(
                         visible = selectionMode,
@@ -1160,102 +1140,6 @@ private fun AlbumNarrowLayout(
                         bottomPadding = if (selectionMode) 84.dp else 16.dp,
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AlbumInlineSearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    resultCount: Int,
-    onClose: () -> Unit,
-) {
-    val s = cpStrings()
-    val searchFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { searchFocusRequester.requestFocus() }
-    }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        shape = CircleShape,
-        color = cpCardSurface(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(searchFocusRequester),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                singleLine = true,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                decorationBox = { innerTextField ->
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (query.isEmpty()) {
-                            CpText(
-                                text = s.album.searchAlbum,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        innerTextField()
-                    }
-                },
-            )
-            if (query.isNotEmpty()) {
-                Surface(shape = CircleShape, color = cpNestedSurface()) {
-                    CpText(
-                        text = s.album.trackCount(resultCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                IconButton(
-                    onClick = { onQueryChange("") },
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = s.library.trackSearchClear,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.size(28.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = s.library.trackSearchClose,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
             }
         }
     }

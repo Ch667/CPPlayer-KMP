@@ -1,5 +1,7 @@
 package cp.player.app.ui.screen
 
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -76,6 +78,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import cp.player.app.i18n.cpStrings
@@ -161,6 +164,16 @@ internal class DesktopLibraryActions(
  *
  * 本地/离线概览是插槽，这个布局不持有后端状态。
  */
+/** 传入的宽度已扣除导航、页面边距与滚动条（供本地音乐专辑/歌单网格复用）。 */
+internal fun libraryCoverColumns(width: Dp, fontScale: Float): Int {
+    val scale = fontScale.coerceAtLeast(1f)
+    return CpSpacing.gridColumns(
+        contentWidth = width,
+        target = 180.dp * scale,
+        min = if (width >= 264.dp * scale) 2 else 1,
+    )
+}
+
 @Composable
 internal fun DesktopLibraryLayout(
     state: LibraryUiState,
@@ -411,8 +424,9 @@ internal fun DesktopLibraryLayout(
                         top = if (compact) 22.dp else 26.dp,
                         bottom = sectionTail,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.Top,
                 ) {
+                    val quickOpen = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -424,6 +438,13 @@ internal fun DesktopLibraryLayout(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(Modifier.weight(1f))
+                        if (compact) {
+                            DesktopLibraryActionButton(
+                                if (quickOpen.value) "收起快捷入口" else "展开快捷入口",
+                                if (quickOpen.value) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                { quickOpen.value = !quickOpen.value },
+                            )
+                        }
                         if (!compact) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -450,7 +471,15 @@ internal fun DesktopLibraryLayout(
                             }
                         }
                     }
-                    LibraryQuickEntries(entries = quickEntries, compact = compact)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !compact || quickOpen.value,
+                        enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top, animationSpec = androidx.compose.animation.core.tween(210)),
+                        exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = androidx.compose.animation.core.tween(180)),
+                    ) {
+                        Column(Modifier.padding(top = 12.dp)) {
+                            LibraryQuickEntries(entries = quickEntries, compact = compact)
+                        }
+                    }
                 }
             }
             item(key = "collection-toolbar") {

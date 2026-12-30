@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +95,14 @@ import cp.player.app.ui.theme.cpElevatedSurface
 import cp.player.app.ui.theme.cpNestedSurface
 import cp.player.app.ui.theme.cpSheetInnerSurface
 import kotlin.math.roundToInt
+
+/**
+ * 桌面端右键 / 锚定「更多」菜单是否启用放大尺寸。
+ *
+ * 默认为 `false`（普通紧凑大小）；在外观设置开启「桌面端更多菜单放大」后切换为
+ * 与移动端「更多」弹层同源的 `SheetRow*` 大行高、大图标与 `titleMedium` 字号。
+ */
+internal val LocalDesktopContextMenuLarge = staticCompositionLocalOf { false }
 
 /**
  * 一个右键菜单项。[danger] 为 true 时以错误色呈现（删除 / 移除类操作），
@@ -386,7 +395,7 @@ internal fun CpContextMenuPanel(
     val menuPanelPadding = 3.dp
     val panelShape = MaterialTheme.shapes.extraLarge
     val groupOuterRadius = 25.dp
-    val groupShape = RoundedCornerShape(groupOuterRadius)
+    val groupShape = cp.player.app.ui.theme.rememberCpCornerShape(groupOuterRadius)
     val groupInnerPadding = 2.dp
     val rowOuterRadius = 23.dp
     val panelBorder = if (liquidGlass) {
@@ -394,10 +403,19 @@ internal fun CpContextMenuPanel(
     } else {
         BorderStroke(1.dp, colors.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.45f))
     }
+    val largeMenu = LocalDesktopContextMenuLarge.current
     // 行高按项数分档（见 contextMenuRowMinHeight）：小菜单 44dp，长菜单逐级收紧；
-    // 分组间距同步收紧（见下方 divider 的 vertical）。
-    val rowMinHeight = remember(flatItems.size) { contextMenuRowMinHeight(flatItems.size) }
-    val groupDividerVerticalPadding = if (rowMinHeight >= 44.dp) 4.dp else 3.dp
+    // 开启「桌面端更多菜单放大」时统一抬升至与移动端「更多」弹层同源的 SheetRowMinHeight（58dp）。
+    val rowMinHeight = remember(flatItems.size, largeMenu) {
+        if (largeMenu) SheetRowMinHeight else contextMenuRowMinHeight(flatItems.size)
+    }
+    val groupDividerVerticalPadding = when {
+        largeMenu -> 5.dp
+        rowMinHeight >= 44.dp -> 4.dp
+        else -> 3.dp
+    }
+    val panelMinWidth = if (largeMenu) 236.dp else 200.dp
+    val panelMaxWidth = if (largeMenu) 308.dp else 264.dp
     // 分组卡底：cpNestedSurface（内陷槽）整组一张，组间露出面板底；
     // 行底单独铺 cpCardSurface——**绝不能跟组底取同一个令牌**：浅色下
     // nested 与 surfaceContainerLow 同值，上一版行底/组底同色，行直接融进组卡。
@@ -480,7 +498,7 @@ internal fun CpContextMenuPanel(
             Box {
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 200.dp, max = 264.dp)
+                        .widthIn(min = panelMinWidth, max = panelMaxWidth)
                         .width(IntrinsicSize.Max)
                         .heightIn(max = 480.dp)
                         .onSizeChanged { viewportHeightPx = it.height }
@@ -516,6 +534,7 @@ internal fun CpContextMenuPanel(
                                     segmentIndex = segmentIndex,
                                     segmentTotal = group.size,
                                     minHeight = rowMinHeight,
+                                    large = largeMenu,
                                     baseColor = rowBaseColor,
                                     outerRadius = rowOuterRadius,
                                     hasAnyIcon = hasAnyIcon,
@@ -578,6 +597,7 @@ private fun CpContextMenuRow(
     segmentIndex: Int,
     segmentTotal: Int,
     minHeight: Dp,
+    large: Boolean = false,
     baseColor: Color,
     outerRadius: Dp,
     hasAnyIcon: Boolean,
@@ -621,7 +641,13 @@ private fun CpContextMenuRow(
     // ⚠️ 这里**不用** rememberSegmentShape：它内部有自己的 spatial() 进度，
     // 与下面变色的 morph 不是同一个动画，必然错拍。直接以 morph 插值四角，
     // 圆角与颜色由同一条进度驱动、同拍起止（见 segmentShapeAt 的 KDoc）。
-    val segmentShape = segmentShapeAt(segmentIndex, segmentTotal, morph, outerRadius = outerRadius)
+    val segmentShape = segmentShapeAt(
+        segmentIndex,
+        segmentTotal,
+        morph,
+        outerRadius = outerRadius,
+        smooth = cp.player.app.ui.theme.LocalSmoothCornersEnabled.current,
+    )
     // 颜色不走独立的 animateColorAsState（那会和圆角的 morph 各跑各的、错拍）：
     // 直接按 morph 在「静止底 ↔ 悬停色」之间 lerp，按下再在此之上叠状态层。
     // 选中项静止即满进度（morph 目标 1），自动得到悬停色填充，不必再单列分支。
@@ -643,6 +669,13 @@ private fun CpContextMenuRow(
         }
     }
 
+    val horizontalPadding = if (large) SheetRowHorizontalPadding else 12.dp
+    val verticalPadding = if (large) SheetRowVerticalPadding else 8.dp
+    val iconSize = if (large) SheetRowIconSize else 19.dp
+    val iconGap = if (large) SheetRowIconGap else 11.dp
+    val trailingIconSize = if (large) SheetRowTrailingIconSize else 19.dp
+    val labelStyle = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -661,10 +694,10 @@ private fun CpContextMenuRow(
                 if (item.dismissOnClick) onDismiss()
                 item.onClick()
             }
-            // 横边距 / 纵边距偏离 SongItem 行（16/10dp）：12dp 横、8dp 纵；
-            // 行高下限由 minHeight 分档控制（小菜单 44dp）。
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(11.dp),
+            // 默认普通大小：12dp 横 / 8dp 纵 / 19dp 图标 / 11dp 间距 / titleSmall；
+            // 开启「桌面端更多菜单放大」时复用 SheetRow* 常量与 titleMedium。
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        horizontalArrangement = Arrangement.spacedBy(iconGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (item.icon != null) {
@@ -672,14 +705,14 @@ private fun CpContextMenuRow(
                 item.icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(iconSize),
             )
         } else if (hasAnyIcon) {
-            Spacer(Modifier.size(19.dp))
+            Spacer(Modifier.size(iconSize))
         }
         CpText(
             item.label,
-            style = MaterialTheme.typography.titleSmall,
+            style = labelStyle,
             color = contentColor,
             fontWeight = if (item.isSelected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
@@ -692,7 +725,7 @@ private fun CpContextMenuRow(
                 Icons.Rounded.Check,
                 contentDescription = null,
                 tint = colors.onPrimaryContainer,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(trailingIconSize),
             )
         }
     }
@@ -710,6 +743,7 @@ private fun CpContextMenuBottomSheet(
 ) {
     val s = cpStrings()
     val colors = MaterialTheme.colorScheme
+    val metrics = rememberMoreSheetMetrics()
     val feedback = rememberSheetFeedback(onDismiss)
     val groups = remember(items) { splitContextMenuGroups(items) }
     LegacyModalBottomSheet(
@@ -723,7 +757,7 @@ private fun CpContextMenuBottomSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             groups.forEach { group ->
                 Column(verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap)) {
@@ -778,13 +812,16 @@ private fun CpContextMenuBottomSheet(
                             color = containerColor,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = metrics.rowMinHeight)
                                 .cpPressScale(interaction, pressedScale = 0.985f),
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .padding(
+                                        horizontal = metrics.rowHorizontalPadding,
+                                        vertical = metrics.rowVerticalPadding,
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 item.icon?.let {
@@ -792,13 +829,13 @@ private fun CpContextMenuBottomSheet(
                                         it,
                                         contentDescription = null,
                                         tint = iconTint,
-                                        modifier = Modifier.size(21.dp),
+                                        modifier = Modifier.size(metrics.rowIconSize),
                                     )
-                                    Spacer(Modifier.width(14.dp))
+                                    Spacer(Modifier.width(metrics.rowIconGap))
                                 }
                                 CpText(
                                     item.label,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = if (metrics.large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                                     color = contentColor,
                                     fontWeight = if (item.isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1,
@@ -809,7 +846,7 @@ private fun CpContextMenuBottomSheet(
                                         Icons.Rounded.Check,
                                         contentDescription = null,
                                         tint = colors.onSecondaryContainer,
-                                        modifier = Modifier.size(19.dp),
+                                        modifier = Modifier.size(metrics.rowTrailingIconSize),
                                     )
                                 }
                             }

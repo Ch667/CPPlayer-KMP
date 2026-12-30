@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.drm.ExoMediaDrm
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import cp.player.core.music.DrmPlaybackInfo
 import cp.player.core.util.PlatformContext
 import cp.player.core.util.androidContext
@@ -609,8 +610,8 @@ internal class Media3PlatformPlayer(
             appContext,
             DefaultHttpDataSource.Factory()
                 .setDefaultRequestProperties(headers)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(30_000)
+                .setConnectTimeoutMs(HTTP_CONNECT_TIMEOUT_MS)
+                .setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
                 // CDN 常见 http→https 跳转，允许跨协议重定向，减少加载失败。
                 .setAllowCrossProtocolRedirects(true),
         )
@@ -647,7 +648,9 @@ internal class Media3PlatformPlayer(
             val key = metadata?.cacheKey?.takeIf { it.isNotBlank() } ?: url
             SharedMedia3Player.recordMetadata(appContext, key, metadata)
         }
-        val mediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(mediaItem)
+        val mediaSource = DefaultMediaSourceFactory(dataSource)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(MEDIA3_MAX_LOAD_RETRIES))
+            .createMediaSource(mediaItem)
 
         runOnMainThread {
             if (!focusController.requestAudioFocus()) {
@@ -655,13 +658,16 @@ internal class Media3PlatformPlayer(
                 _state.value = PlatformPlaybackState.Error("音频焦点被其他应用占用，无法开始播放")
                 return@runOnMainThread
             }
-            player.setMediaSource(mediaSource)
+            if (startPositionMs > 0) {
+                // 起始位置随 setMediaSource 原子传入，避免先拉第 0 字节再跳转造成的双重等待。
+                player.setMediaSource(mediaSource, startPositionMs)
+            } else {
+                player.setMediaSource(mediaSource)
+            }
             player.prepare()
             if (startPositionMs > 0) {
                 // 起始位置同样纳入乐观值：prepare 尚未完成时引擎位置还是 0，
                 // 不接管的话进度条会先显示 0 再跳到目标。
-                // 刚 setMediaSource + prepare，media item 虽已设入但还没准备好，
-                // 这里按「未就绪」处理，交给轮询补发更稳。
                 // ⚠️ 发起方是 [SeekOrigin.START_POSITION]：恢复上次进度落不了地时不能弹提示。
                 pendingSeek.request(startPositionMs, engineReady = false, origin = SeekOrigin.START_POSITION)
                 _position.value = startPositionMs
@@ -671,6 +677,7 @@ internal class Media3PlatformPlayer(
                 applySeekToEngine(0L)
             }
             player.volume = (lastRequestedVolume * focusController.currentDuckGain).coerceIn(0f, 1f)
+            player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(lastPlaybackSpeed, lastPlaybackPitch))
             player.play()
         }
     }
@@ -788,13 +795,23 @@ internal class Media3PlatformPlayer(
         metadata: PlaybackMetadata?,
     ): Boolean = withContext(Dispatchers.Main) {
         try {
+            if (isReleased ||
+                currentMediaId == null ||
+                player.mediaItemCount == 0 ||
+                player.playbackState == Player.STATE_IDLE ||
+                player.playbackState == Player.STATE_ENDED ||
+                player.playerError != null ||
+                player.currentMediaItem?.mediaId == mediaId
+            ) {
+                return@withContext false
+            }
             val isRemote = source.startsWith("http://", ignoreCase = true) ||
                 source.startsWith("https://", ignoreCase = true)
 
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setDefaultRequestProperties(headers)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(30_000)
+                .setConnectTimeoutMs(HTTP_CONNECT_TIMEOUT_MS)
+                .setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
                 .setAllowCrossProtocolRedirects(true)
 
             val upstream: DataSource.Factory = DefaultDataSource.Factory(appContext, httpFactory)
@@ -829,7 +846,9 @@ internal class Media3PlatformPlayer(
             if (isRemote && effectiveCacheKey != null) {
                 SharedMedia3Player.recordMetadata(appContext, effectiveCacheKey, metadata)
             }
-            val mediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(mediaItem)
+            val mediaSource = DefaultMediaSourceFactory(dataSource)
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(MEDIA3_MAX_LOAD_RETRIES))
+                .createMediaSource(mediaItem)
 
             var currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
             while (currentIndex > 0) {
@@ -841,7 +860,6 @@ internal class Media3PlatformPlayer(
             }
 
             player.addMediaSource(mediaSource)
-            player.prepare()
 
             queuedMediaIds.entries.removeIf { it.value != currentMediaId }
             queuedMediaIds[source] = mediaId
@@ -909,6 +927,8 @@ internal class Media3PlatformPlayer(
     override fun stop() {
         // 停止后引擎位置无意义，残留的待定 seek 只会让进度条停在旧目标上。
         pendingSeek.cancel()
+        queuedMediaIds.clear()
+        currentMediaId = null
         focusController.onUserPauseOrStop()
         postToMainThread {
             if (isReleased) return@postToMainThread
@@ -920,6 +940,8 @@ internal class Media3PlatformPlayer(
 
     override fun release() {
         isReleased = true
+        queuedMediaIds.clear()
+        currentMediaId = null
         pollJob?.cancel()
         pollJob = null
         pendingSeek.cancel()
@@ -948,11 +970,17 @@ internal class Media3PlatformPlayer(
     override fun setVolume(volume: Float) {
         val v = volume.coerceIn(0f, 1f)
         lastRequestedVolume = v
+        SharedMedia3Player.audioEffectProcessor.setListeningVolume(v)
         postToMainThread {
             if (!isReleased) {
                 player.volume = (v * focusController.currentDuckGain).coerceIn(0f, 1f)
             }
         }
+    }
+
+    override fun setFadeGain(gain: Float) {
+        val safe = if (gain.isFinite()) gain.coerceIn(0f, 1f) else 1f
+        SharedMedia3Player.audioEffectProcessor.setListeningVolume(lastRequestedVolume, safe)
     }
 
     override fun reloadAudioFocusPolicy() {
@@ -963,6 +991,62 @@ internal class Media3PlatformPlayer(
     private var lastRequestedVolume: Float = 1f
 
     override fun getVolume(): Float = lastRequestedVolume
+
+    override fun setPreferredOutputDevice(deviceId: String) {
+        val trimmed = deviceId.trim()
+        postToMainThread {
+            if (isReleased) return@postToMainThread
+            val targetInfo = if (trimmed.isEmpty()) {
+                null
+            } else {
+                AndroidAudioOutputMonitor.getOrCreate(appContext).findAudioDeviceInfo(trimmed)
+            }
+            runCatching {
+                player.setPreferredAudioDevice(targetInfo)
+            }.onFailure {
+                Log.w("Media3PlatformPlayer", "setPreferredAudioDevice failed for '$trimmed': ${it.message}")
+            }
+        }
+    }
+
+    // ============ 倍速与变调 ============
+
+    @Volatile
+    private var lastPlaybackSpeed: Float = 1f
+
+    @Volatile
+    private var lastPlaybackPitch: Float = 1f
+
+    override val supportsPlaybackSpeed: Boolean = true
+    override val supportsPlaybackPitch: Boolean = true
+    override val playbackSpeed: Float get() = lastPlaybackSpeed
+    override val playbackPitch: Float get() = lastPlaybackPitch
+
+    override fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.takeIf { it.isFinite() }
+            ?.coerceIn(PlaybackTempoPitchConfig.MIN_SPEED, PlaybackTempoPitchConfig.MAX_SPEED)
+            ?: 1f
+        lastPlaybackSpeed = clamped
+        applyPlaybackParameters()
+    }
+
+    override fun setPlaybackPitch(pitch: Float) {
+        val clamped = pitch.takeIf { it.isFinite() }
+            ?.coerceIn(PlaybackTempoPitchConfig.MIN_PITCH, PlaybackTempoPitchConfig.MAX_PITCH)
+            ?: 1f
+        lastPlaybackPitch = clamped
+        applyPlaybackParameters()
+    }
+
+    private fun applyPlaybackParameters() {
+        val speed = lastPlaybackSpeed
+        val pitch = lastPlaybackPitch
+        postToMainThread {
+            if (!isReleased) {
+                player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(speed, pitch))
+            }
+        }
+    }
 
     // ============ 音效 ============
 
@@ -985,12 +1069,14 @@ internal class Media3PlatformPlayer(
     }
 
     private fun publishPosition() {
+        if (isReleased) return
         // 轮询可能与 release() 竞态；播放器已释放时读位置会抛异常，直接忽略这一轮。
         var actual = -1L
         var playbackState = Player.STATE_IDLE
         var engineReady = false
         var duration = 0L
         runOnMainThread {
+            if (isReleased) return@runOnMainThread
             actual = runCatching { player.currentPosition }.getOrNull()?.coerceAtLeast(0L) ?: -1L
             playbackState = runCatching { player.playbackState }.getOrDefault(Player.STATE_IDLE)
             engineReady = runCatching { player.mediaItemCount }.getOrDefault(0) > 0
@@ -1040,6 +1126,11 @@ internal class Media3PlatformPlayer(
     private companion object {
         /** 位置轮询间隔：ExoPlayer 无位置回调，需自行拉取。 */
         const val POSITION_POLL_MS = 200L
+        /** 网络请求超时：让死链接尽快失败并进入 URL 刷新 / 自动重试链路。 */
+        const val HTTP_CONNECT_TIMEOUT_MS = 10_000
+        const val HTTP_READ_TIMEOUT_MS = 20_000
+        /** Media3 内部单源重试上限，避免与上层退避重试叠加造成长时间转圈。 */
+        const val MEDIA3_MAX_LOAD_RETRIES = 2
     }
 }
 

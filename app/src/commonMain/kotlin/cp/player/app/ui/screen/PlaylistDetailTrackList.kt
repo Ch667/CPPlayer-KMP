@@ -1,10 +1,7 @@
 package cp.player.app.ui.screen
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -33,7 +29,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -66,13 +60,16 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cp.player.app.AppModel
 import cp.player.app.i18n.cpStrings
 import cp.player.app.presentation.playlistdetail.PlaylistDetailContract
 import cp.player.app.ui.component.AdaptiveSecondaryActionsFlow
+import cp.player.app.ui.component.CpAppBarIcons
 import cp.player.app.ui.component.CpContextMenuItem
 import cp.player.app.ui.component.CpContextMenuSeparator
 import cp.player.app.ui.component.CpExpandableText
@@ -88,7 +85,6 @@ import cp.player.app.ui.component.LazyScrollColumn
 import cp.player.app.ui.component.LocalWindowChromeActive
 import cp.player.app.ui.component.PlaylistSortType
 import cp.player.app.ui.component.ScrollColumn
-import cp.player.app.ui.component.SecondaryActionChip
 import cp.player.app.ui.component.SecondaryActionItem
 import cp.player.app.ui.component.SmartScrollActionPill
 import cp.player.app.ui.component.SongItem
@@ -97,6 +93,7 @@ import cp.player.app.ui.component.cpScrollViewport
 import cp.player.app.ui.component.desktopScrollbarGutter
 import cp.player.app.ui.component.rememberSmartLazyListState
 import cp.player.app.ui.component.smartScrollHighlight
+import cp.player.app.ui.component.uniqueLazyKeys
 import cp.player.app.ui.model.PlaylistDetailUiState
 import cp.player.app.ui.theme.CpMotion
 import cp.player.app.ui.theme.cpCardSurface
@@ -116,52 +113,77 @@ internal fun TrackList(
     allTracks: List<TrackSummary>,
     displayTracks: List<TrackSummary>,
     currentTrackId: String?,
-    withHero: Boolean,
-    layoutKey: String = if (withHero) "narrow" else "wide",
-    showInlineSearchBar: Boolean = false,
+    wide: Boolean,
     summary: PlaylistSummary,
-    isOwner: Boolean,
-    isFavorite: Boolean,
-    onToggleFavorite: (() -> Unit)?,
-    onShare: (() -> Unit)?,
-    onDelete: (() -> Unit)?,
+    onFavorite: (() -> Unit)?,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     isSearchActive: Boolean,
     onToggleSearch: () -> Unit,
     onSongOptions: (TrackSummary) -> Unit,
-    onSortClick: () -> Unit,
     onAddTracks: (() -> Unit)?,
     onDownloadAll: () -> Unit,
-    onEnterSelection: () -> Unit,
     onMore: () -> Unit,
     buildSongActions: @Composable (TrackSummary, Int) -> SongMenuActions,
-    canDeleteTracks: Boolean = false,
-    onAddSelectedToPlaylist: () -> Unit = {},
-    onRemoveSelected: (List<String>) -> Unit = {},
-    isDailyRecommend: Boolean = false,
-    onSaveDailyToPlaylist: (() -> Unit)? = null,
+    canDeleteTracks: Boolean,
+    onAddSelectedToPlaylist: () -> Unit,
+    onRemoveSelected: (List<String>) -> Unit,
     modifier: Modifier = Modifier,
-    topContentPadding: Dp = 0.dp,
 ) {
     val s = cpStrings()
-    val trackListHorizontalStart = if (withHero) 20.dp else 0.dp
+    val withHero = !wide && !state.selectionMode
+    val showInlineSearchBar = wide && isSearchActive
+    val layoutKey = if (wide) "wide" else "narrow"
+    // 宽屏双栏右栏已包进抽屉台面，左右统一留 20dp 呼吸边距；窄屏同样保留页面水平边距。
+    val trackListHorizontalStart = CpSpacing.pageHorizontal
+    val drawerFirstItemTop = if (wide) 8.dp else if (withHero) 20.dp else 24.dp
     when {
         state.loading && allTracks.isEmpty() -> {
             // 曲目还没回来，但「这一页有几首、从哪开始」的结构已经定了：
             // 用行骨架替代居中加载器，数据到位时只是灰块变文字，不会整屏重画。
             ScrollColumn(
                 modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = trackListHorizontalStart,
-                    end = 20.dp,
-                    top = topContentPadding + 8.dp,
-                    bottom = 96.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
+                contentPadding = PaddingValues(top = if (wide) 8.dp else 0.dp, bottom = 0.dp),
             ) {
-                if (withHero) CpPlaylistHeroSkeleton()
-                CpSongRowSkeleton(rows = 9)
+                if (withHero) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = trackListHorizontalStart,
+                                end = 20.dp,
+                                top = 14.dp,
+                                bottom = 16.dp,
+                            ),
+                    ) {
+                        CpPlaylistHeroSkeleton()
+                    }
+                }
+                val skeletonContent: @Composable () -> Unit = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = trackListHorizontalStart,
+                                end = 20.dp,
+                                top = if (wide) 8.dp else 20.dp,
+                                bottom = 96.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
+                    ) {
+                        CpSongRowSkeleton(rows = 9)
+                    }
+                }
+                if (wide) {
+                    skeletonContent()
+                } else {
+                    TrackListDrawerSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        drawSideStrokes = false,
+                    ) {
+                        skeletonContent()
+                    }
+                }
             }
         }
         state.error != null && allTracks.isEmpty() -> {
@@ -184,7 +206,7 @@ internal fun TrackList(
         else -> {
             val isDesktop = LocalWindowChromeActive.current
             val doubleClickToPlay by AppModel.desktopPlaylistDoubleClickFlow.collectAsState()
-            val trackKeys = remember(displayTracks) { displayTracks.map { it.id } }
+            val trackKeys = remember(displayTracks) { uniqueLazyKeys(displayTracks) { it.id } }
             val headerCount = if (withHero || showInlineSearchBar) 1 else 0
             val smartScroll = rememberSmartLazyListState(
                 routeKey = "playlist:${summary.resourceId}",
@@ -221,7 +243,7 @@ internal fun TrackList(
             )
             val safeSelectionExtra = selectionExtraBottom.coerceAtLeast(0.dp)
 
-            // 多选态会把 Hero 整块从列表里摘掉（调用点是 `withHero = !state.selectionMode`）。
+            // 多选态会把 Hero 整块从列表里摘掉。
             // LazyList 按「首屏项的 key」记住滚动位置：Hero 一走，它记下的首屏项就变成第一首曲目；
             // 退出多选时 Hero 虽然回到 index 0，那首曲目却被顶到 index 1 —— 列表于是锚在它身上，
             // 「全部播放 / 随机播放 / 快捷胶囊」整块留在视口上方，用户看到的就是
@@ -319,11 +341,7 @@ internal fun TrackList(
                                 } else false
                             }
                             (event.key == Key.Delete || event.key == Key.Backspace) && listHasFocus && canDeleteTracks -> {
-                                val targets = when {
-                                    state.selectedIds.isNotEmpty() -> state.selectedIds.toList()
-                                    focusedTrackId != null -> listOf(focusedTrackId!!)
-                                    else -> emptyList()
-                                }
+                                val targets = state.selectedIds.toList().ifEmpty { listOfNotNull(focusedTrackId) }
                                 if (targets.isNotEmpty()) {
                                     onRemoveSelected(targets)
                                     true
@@ -406,14 +424,28 @@ internal fun TrackList(
                         listState.layoutInfo.visibleItemsInfo.none { it.index == playingTrackIndex + headerCount }
                 }
             }
+            val drawerModifier = if (!wide) {
+                Modifier.trackListDrawerBackdrop(
+                    listState = listState,
+                    heroKey = if (withHero) "__hero_header__" else null,
+                    topGap = 6.dp,
+                )
+            } else {
+                Modifier
+            }
             Box(modifier.fillMaxSize()) {
                 LazyScrollColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().cpScrollViewport().then(listKeyModifier),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .cpScrollViewport()
+                        .then(drawerModifier)
+                        .then(listKeyModifier),
                     contentPadding = PaddingValues(
                         start = trackListHorizontalStart,
                         end = 20.dp,
-                        top = topContentPadding + 8.dp,
+                        // 窄屏置 0 交由首项内部控制，使 drawBehind 与 visibleItemsInfo.offset 对齐。
+                        top = if (wide) 8.dp else 0.dp,
                         bottom = 96.dp + safeSelectionExtra,
                     ),
                     verticalArrangement = Arrangement.spacedBy(CpSpacing.listRowGap),
@@ -424,49 +456,37 @@ internal fun TrackList(
                     if (withHero) {
                         item(key = "__hero_header__") {
                             NarrowPlaylistHero(
-                                summary = summary,
-                                displayTracks = allTracks,
+                                hasTracks = allTracks.isNotEmpty(),
                                 description = state.description,
-                                isOwner = isOwner,
-                                isFavorite = isFavorite,
-                                onToggleFavorite = onToggleFavorite,
-                                onShare = onShare,
-                                onDelete = onDelete,
-                                searchQuery = searchQuery,
-                                onSearchQueryChange = onSearchQueryChange,
-                                isSearchActive = isSearchActive,
-                                onToggleSearch = onToggleSearch,
+                                onFavorite = onFavorite,
                                 currentSort = state.sortType,
-                                onSortClick = onSortClick,
                                 onPlayAll = { model.playAll() },
                                 onShuffle = { model.playShuffle() },
                                 onAdd = onAddTracks,
                                 onDownloadAll = onDownloadAll,
-                                onEnterSelection = onEnterSelection,
                                 onMore = onMore,
-                                isDailyRecommend = isDailyRecommend,
-                                onSaveDailyToPlaylist = onSaveDailyToPlaylist,
                             )
                         }
                     } else if (showInlineSearchBar) {
                         // 宽屏模式下若搜索展开，顶部渲染搜索栏
                         item(key = "__inline_search__") {
-                            InPlaylistSearchBar(
+                            TrackListInlineSearchBar(
                                 query = searchQuery,
                                 onQueryChange = onSearchQueryChange,
                                 onClose = onToggleSearch,
                                 resultCount = displayTracks.size,
-                                modifier = Modifier.padding(bottom = 8.dp),
+                                modifier = Modifier.padding(bottom = 12.dp),
                             )
                         }
                     }
 
-                    itemsIndexed(items = displayTracks, key = { _, track -> track.id }) { index, track ->
+                    itemsIndexed(items = displayTracks, key = { index, _ -> trackKeys[index] }) { index, track ->
                         if (index >= displayTracks.size - 5 && state.hasMore && !state.fetchingMore && state.loadMoreError == null) {
                             LaunchedEffect(index) { model.loadMore(s) }
                         }
                         val originalIndex = if (searchQuery.isBlank()) index else allTracks.indexOf(track).takeIf { it >= 0 } ?: index
                         val isRowSelected = track.id in state.selectedIds
+                        val firstTrackTop = if (index == 0 && !wide && !showInlineSearchBar) drawerFirstItemTop else 0.dp
                         SongItem(
                             track = track,
                             index = index,
@@ -491,13 +511,12 @@ internal fun TrackList(
                             } else null,
                             onModifiedClick = if (isDesktop) {
                                 { ctrlOrMeta, shift ->
+                                    if (explicitCheckboxMode || ctrlOrMeta || shift || doubleClickToPlay) {
+                                        listFocusRequester.requestFocus()
+                                    }
                                     when {
-                                        explicitCheckboxMode -> {
-                                            runCatching { listFocusRequester.requestFocus() }
-                                            model.toggleSelection(track.id)
-                                        }
+                                        explicitCheckboxMode -> model.toggleSelection(track.id)
                                         ctrlOrMeta -> {
-                                            runCatching { listFocusRequester.requestFocus() }
                                             val nextIds = state.selectedIds.toMutableSet().apply {
                                                 if (track.id in this) remove(track.id)
                                                 else {
@@ -512,7 +531,6 @@ internal fun TrackList(
                                             model.setSelection(nextIds, selectionMode = nextIds.isNotEmpty())
                                         }
                                         shift -> {
-                                            runCatching { listFocusRequester.requestFocus() }
                                             val anchor = selectionAnchorId ?: focusedTrackId ?: state.selectedIds.firstOrNull() ?: track.id
                                             val aIdx = displayTracks.indexOfFirst { it.id == anchor }.takeIf { it >= 0 } ?: index
                                             val rangeIds = displayTracks
@@ -522,7 +540,6 @@ internal fun TrackList(
                                             model.setSelection(rangeIds, selectionMode = rangeIds.isNotEmpty())
                                         }
                                         doubleClickToPlay -> {
-                                            runCatching { listFocusRequester.requestFocus() }
                                             if (state.selectionMode) model.exitSelection()
                                             focusedTrackId = track.id
                                             selectionAnchorId = track.id
@@ -539,6 +556,7 @@ internal fun TrackList(
                             } else null,
                             modifier = Modifier
                                 .animateItem()
+                                .padding(top = firstTrackTop)
                                 .smartScrollHighlight(smartScroll.highlightedItemKey == track.id),
                             onClick = {
                                 if (state.selectionMode) model.toggleSelection(track.id)
@@ -561,7 +579,12 @@ internal fun TrackList(
                     if (displayTracks.isEmpty()) {
                         item(key = "__empty__") {
                             Box(
-                                Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        top = if (!wide && !showInlineSearchBar) drawerFirstItemTop + 28.dp else 48.dp,
+                                        bottom = 48.dp,
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(
@@ -646,7 +669,7 @@ internal fun TrackList(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(
-                                top = topContentPadding + 16.dp,
+                                top = 16.dp,
                                 bottom = 96.dp + safeSelectionExtra,
                                 end = if (desktopScrollbarGutter > 0.dp) 6.dp else 4.dp,
                             ),
@@ -672,70 +695,40 @@ internal fun TrackList(
 
 /**
  * 窄屏模式下的 M3E Hero 头部区。
- * 包含沉浸式封面、歌单元数据药丸、双胶囊播放组、横向快捷动作轨以及即时搜索栏。
+ * 包含播放操作、快捷操作和可展开的歌单简介。
  */
 @Composable
 private fun NarrowPlaylistHero(
-    summary: PlaylistSummary,
-    displayTracks: List<TrackSummary>,
+    hasTracks: Boolean,
     description: String?,
-    isOwner: Boolean,
-    isFavorite: Boolean,
-    onToggleFavorite: (() -> Unit)?,
-    onShare: (() -> Unit)?,
-    onDelete: (() -> Unit)?,
-    searchQuery: String,
-    onSearchQueryChange: (String) -> Unit,
-    isSearchActive: Boolean,
-    onToggleSearch: () -> Unit,
+    onFavorite: (() -> Unit)?,
     currentSort: PlaylistSortType,
-    onSortClick: () -> Unit,
     onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
     onAdd: (() -> Unit)?,
     onDownloadAll: () -> Unit,
-    onEnterSelection: () -> Unit,
     onMore: () -> Unit,
-    isDailyRecommend: Boolean = false,
-    onSaveDailyToPlaylist: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // 1. PixelPlayer / M3E 风格 SplitButton 主播放组（全部播放 + 随机播放）
         M3EPlayShufflePillGroup(
             onPlayAll = onPlayAll,
             onShuffle = onShuffle,
-            hasTracks = displayTracks.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth(),
+            hasTracks = hasTracks,
         )
 
         Spacer(Modifier.height(10.dp))
 
         // 2. 次级快捷动作轨：全平铺展开，无横向滚动条，完整展现所有操作
-        M3ESecondaryActionsRail(
-            isOwner = isOwner,
+        PlaylistSecondaryActions(
             onAdd = onAdd,
-            isFavorite = isFavorite,
-            onToggleFavorite = onToggleFavorite,
-            onShare = onShare,
-            onDelete = onDelete,
-            searchActive = isSearchActive,
-            onToggleSearch = onToggleSearch,
-            showSearch = false, // 搜索按钮已移至顶栏并支持无缝拉伸
-            showSelect = false, // 多选按钮已移至顶栏，搜索展开时仍保留
+            onFavorite = onFavorite,
             currentSort = currentSort,
-            onSortClick = onSortClick,
             onDownloadAll = onDownloadAll,
-            selectionMode = false,
-            onEnterSelection = onEnterSelection,
             onOpenOptions = onMore,
-            isDailyRecommend = isDailyRecommend,
-            onSaveDailyToPlaylist = onSaveDailyToPlaylist,
-            useFlowLayout = true,
-            modifier = Modifier.fillMaxWidth(),
         )
 
         // 3. 歌单简介：首屏只留 4 行，避免把曲目列表挤到屏幕外；超出时
@@ -744,7 +737,7 @@ private fun NarrowPlaylistHero(
             text = description.orEmpty(),
             collapsedMaxLines = 4,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
         )
     }
 }
@@ -777,14 +770,16 @@ internal fun M3EPlayShufflePillGroup(
         leadingContent = {
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
-                contentDescription = playLabel,
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(playIconSize),
             )
             Spacer(Modifier.width(10.dp))
+            // SplitButton 先查询子项固有尺寸，不能在槽内使用基于 BoxWithConstraints 的自动字号。
             CpText(
                 text = playLabel,
-                style = if (isDesktopWide) {
+                maxLines = 1,
+                style = if (isDesktopWide && LocalDensity.current.fontScale < 1.3f) {
                     MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                 } else {
                     MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -809,177 +804,93 @@ internal fun M3EPlayShufflePillGroup(
     )
 }
 
-/**
- * M3E 次级横向快捷操作轨。
- * 包含添加、分享、删除（创建者红底）、取消收藏（非创建者红底）/收藏、搜索、排序、下载全部、多选、更多。
- * 支持在宽屏侧边栏折行平铺（[useFlowLayout] = true）。
- * 移动端若折成两行且第二行多出 1 或 2 个选项时，自适应将“更多”文字去掉变为紧凑图标圆钮并塞入上一行。
- */
 @Composable
-internal fun M3ESecondaryActionsRail(
-    isOwner: Boolean,
+private fun PlaylistSecondaryActions(
     onAdd: (() -> Unit)?,
-    isFavorite: Boolean,
-    onToggleFavorite: (() -> Unit)?,
-    onShare: (() -> Unit)?,
-    onDelete: (() -> Unit)?,
-    searchActive: Boolean,
-    onToggleSearch: () -> Unit,
-    showSearch: Boolean = true,
-    showSelect: Boolean = true,
+    onFavorite: (() -> Unit)?,
     currentSort: PlaylistSortType,
-    onSortClick: () -> Unit,
     onDownloadAll: () -> Unit,
-    selectionMode: Boolean,
-    onEnterSelection: () -> Unit,
     onOpenOptions: () -> Unit,
-    /**
-     * 每日推荐这类**虚拟歌单**（id 为负数 / 本地生成的「每日推荐」）：
-     * 服务端根本没有这张歌单，所以「收藏」是个假动作 —— 收藏位换成「转歌单」。
-     */
-    isDailyRecommend: Boolean = false,
-    /** 「转歌单」入口。为 null 时不显示（默认值保证老调用点不用改）。 */
-    onSaveDailyToPlaylist: (() -> Unit)? = null,
-    useFlowLayout: Boolean = false,
-    modifier: Modifier = Modifier,
 ) {
+    val s = cpStrings()
     val items = buildList {
-        // 1. 添加歌曲（虚拟每日推荐无添加歌曲操作）
-        if (!isDailyRecommend && onAdd != null) {
+        // 虚拟每日推荐无添加歌曲操作。
+        if (onAdd != null) {
             add(
                 SecondaryActionItem(
                     id = "add",
-                    label = "添加",
+                    label = s.library.trackAdd,
                     icon = Icons.AutoMirrored.Filled.PlaylistAdd,
                     onClick = onAdd,
                 )
             )
         }
 
-        // 2. 收藏（仅真实歌单在快捷轨展现收藏；每日推荐一键转歌单统一收纳于「更多」界面中）
-        if (!isDailyRecommend && !isOwner && onToggleFavorite != null && !isFavorite) {
+        // 仅真实歌单在快捷轨展现收藏，每日推荐一键转歌单收纳于「更多」。
+        if (onFavorite != null) {
             add(
                 SecondaryActionItem(
                     id = "favorite",
-                    label = "收藏",
+                    label = s.contextMenu.favorite,
                     icon = Icons.Filled.BookmarkAdd,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    onClick = onToggleFavorite,
+                    onClick = onFavorite,
                 )
             )
         }
 
-        // 4. 搜索（仅在未提升至顶栏时在快捷轨展现）
-        if (showSearch) {
-            add(
-                SecondaryActionItem(
-                    id = "search",
-                    label = "搜索",
-                    icon = Icons.Filled.Search,
-                    containerColor = if (searchActive) MaterialTheme.colorScheme.primaryContainer else cpCardSurface(),
-                    contentColor = if (searchActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    onClick = onToggleSearch,
-                )
-            )
-        }
-
-        // 5. 排序
         val sortLabel = when (currentSort) {
-            PlaylistSortType.DEFAULT -> "默认"
-            PlaylistSortType.NAME -> "按名称"
-            PlaylistSortType.ARTIST -> "按歌手"
+            PlaylistSortType.DEFAULT -> s.contextMenu.sortDefaultShort
+            PlaylistSortType.NAME -> s.library.sortByName
+            PlaylistSortType.ARTIST -> s.library.sortByArtist
         }
         add(
             SecondaryActionItem(
                 id = "sort",
                 label = sortLabel,
                 icon = Icons.AutoMirrored.Filled.Sort,
-                onClick = onSortClick,
+                onClick = onOpenOptions,
             )
         )
 
-        // 6. 下载全部
         add(
             SecondaryActionItem(
                 id = "download",
-                label = "下载全部",
+                label = s.library.downloadAll,
                 icon = Icons.Filled.Download,
                 onClick = onDownloadAll,
             )
         )
-
-        // 7. 多选
-        if (showSelect) {
-            add(
-                SecondaryActionItem(
-                    id = "select",
-                    label = "多选",
-                    icon = Icons.Filled.SelectAll,
-                    containerColor = if (selectionMode) MaterialTheme.colorScheme.primaryContainer else cpCardSurface(),
-                    contentColor = if (selectionMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    onClick = onEnterSelection,
-                )
-            )
-        }
     }
-
-    val moreItem = SecondaryActionItem(
-        id = "more",
-        label = "更多",
-        icon = Icons.Filled.MoreVert,
-        onClick = onOpenOptions,
+    AdaptiveSecondaryActionsFlow(
+        items = items,
+        moreItem = SecondaryActionItem(
+            id = "more",
+            label = s.library.more,
+            icon = Icons.Filled.MoreVert,
+            onClick = onOpenOptions,
+        ),
+        modifier = Modifier.fillMaxWidth(),
     )
-
-    if (useFlowLayout) {
-        AdaptiveSecondaryActionsFlow(
-            items = items,
-            moreItem = moreItem,
-            modifier = modifier,
-        )
-    } else {
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items.forEach { item ->
-                SecondaryActionChip(
-                    label = item.label,
-                    icon = item.icon,
-                    onClick = item.onClick,
-                    containerColor = item.containerColor ?: cpCardSurface(),
-                    contentColor = item.contentColor ?: MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            SecondaryActionChip(
-                label = moreItem.label,
-                icon = moreItem.icon,
-                onClick = moreItem.onClick,
-                containerColor = moreItem.containerColor ?: cpCardSurface(),
-                contentColor = moreItem.contentColor ?: MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
 }
 
-/**
- * 歌单内即时搜索过滤胶囊栏。
- */
 @Composable
-private fun InPlaylistSearchBar(
+internal fun TrackListInlineSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
     resultCount: Int,
     modifier: Modifier = Modifier,
+    hint: String = cpStrings().library.trackSearchHint,
+    resultLabel: String = cpStrings().library.trackSearchResultCount(resultCount),
 ) {
+    val s = cpStrings()
+    val largeText = LocalDensity.current.fontScale >= 1.3f
     val focusRequester = remember { FocusRequester() }
     val focusNonce = LocalInPlaylistSearchFocusNonce.current
     LaunchedEffect(focusNonce) {
-        runCatching { focusRequester.requestFocus() }
+        focusRequester.requestFocus()
     }
 
     Surface(
@@ -1005,6 +916,7 @@ private fun InPlaylistSearchBar(
                 onValueChange = onQueryChange,
                 modifier = Modifier
                     .weight(1f)
+                    .semantics { if (query.isNotEmpty()) stateDescription = resultLabel }
                     .focusRequester(focusRequester),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
@@ -1018,7 +930,8 @@ private fun InPlaylistSearchBar(
                     ) {
                         if (query.isEmpty()) {
                             CpText(
-                                text = "在歌单中搜索歌曲、歌手、专辑...",
+                                text = hint,
+                                maxLines = 1,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1033,39 +946,29 @@ private fun InPlaylistSearchBar(
                     color = cpNestedSurface(),
                 ) {
                     CpText(
-                        text = "$resultCount 首",
+                        text = if (largeText) resultCount.toString() else resultLabel,
+                        maxLines = 1,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = cpNestedSurface(),
-                    modifier = Modifier.size(26.dp).clip(CircleShape).clickable { onQueryChange("") },
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "清除",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            } else {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(26.dp),
-                ) {
+                IconButton(onClick = { onQueryChange("") }) {
                     Icon(
                         imageVector = Icons.Filled.Close,
-                        contentDescription = "关闭",
+                        contentDescription = s.library.trackSearchClear,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
+            }
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = CpAppBarIcons.Back,
+                    contentDescription = s.library.trackSearchClose,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
@@ -1106,6 +1009,6 @@ private class SelectionScrollAnchor {
      */
     suspend fun restoreInto(state: LazyListState, trackCount: Int) {
         if (this.trackCount != trackCount && (index != 0 || offset != 0)) return
-        runCatching { state.scrollToItem(index, offset) }
+        state.scrollToItem(index, offset)
     }
 }

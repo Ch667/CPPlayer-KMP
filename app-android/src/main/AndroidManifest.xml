@@ -42,6 +42,8 @@
         tools:overrideLibrary="com.mocharealm.accompanist.lyrics.ui,com.xzakota.hyper.notification.focus,com.hchen.superlyricapi" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -71,8 +73,13 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Android 7–9（API 24–28）保存二维码/海报到公共 Pictures 目录需要；API 29+ 走 MediaStore 无需申请 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <!-- USB DAC 源码直通与 UAC2 硬件独占（required=false 保证无 OTG/USB Host 的设备仍可正常安装） -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <!-- 蓝牙耳机/音箱设备识别、电量与 A2DP 编解码器（LDAC/aptX/AAC/SBC）诊断读取 -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <!--
       Android 11（API 30）起的包可见性：不声明 `<queries>` 的话
@@ -88,6 +95,9 @@
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.xiaomi.xmsf" />
+        <!-- Lyrico 外部标签/歌词/封面编辑器（Release / Debug） -->
+        <package android:name="com.lonx.lyrico" />
+        <package android:name="com.lonx.lyrico.debug" />
     </queries>
 
     <application
@@ -170,9 +180,10 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Compose 监听窗口、字号和明暗模式的变化，折叠与分屏时保留同一个导航宿主。 -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode"
             android:exported="true"
             android:label="CPPlayer"
             android:launchMode="singleTop"
@@ -182,6 +193,27 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 受控 WebView 登录窗口（仅应用内调起，exported=false）。 -->
+        <activity
+            android:name="cp.player.app.platform.WebViewLoginActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <!-- 应用内二维码扫描窗口（CameraX + ML Kit bundled / 相册识图，exported=false）。 -->
+        <activity
+            android:name="cp.player.app.platform.QrScanActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <!-- 受控「网页等待授权」确认窗口（仅对白名单受信任域名临时注入登录 Cookie，exported=false）。 -->
+        <activity
+            android:name="cp.player.app.platform.AuthorizedWebWaitActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
 
         <!--
           仅在 Flick Hi-Res 引擎 + USB DAC 独占模式均激活时动态启用。

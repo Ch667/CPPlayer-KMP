@@ -274,8 +274,14 @@ class MusicBackend private constructor(
      */
     private val amllClientLazy = lazy { AmllTtmlClient() }
 
+    /** 复用全局 AMLL 客户端（供编辑弹窗网络拉词与歌词引擎共享连接池）。 */
+    val amllClient: AmllTtmlClient get() = amllClientLazy.value
+
     /** LrcLib 兼容歌词（与 AMLL 同域）：TTML 未命中时提供行级同步词。同样需要显式关闭。 */
     private val lrclibClientLazy = lazy { LrclibLyricsClient() }
+
+    /** 复用全局 LrcLib 客户端（供编辑弹窗网络拉词与歌词引擎共享连接池）。 */
+    val lrclibClient: LrclibLyricsClient get() = lrclibClientLazy.value
 
     private val aiKaraokeAlignmentLazy = lazy {
         AiKaraokeAlignmentService(
@@ -304,6 +310,17 @@ class MusicBackend private constructor(
 
     /** 智能逐字歌词的「原曲能量校直」服务（针对异常长时间行收口歌唱结束点）。 */
     val karaokeVocalEnd: KaraokeVocalEndService by karaokeVocalEndLazy
+
+    private val smartMixServiceLazy = lazy {
+        cp.player.core.playback.smartmix.SmartMixService(
+            context = context,
+            streamLocalizer = streamLocalizerLazy.value,
+            downloadedFileResolver = ::resolveDownloadedAudioPath,
+        )
+    }
+
+    /** 智能混音特征提取与缓存服务（BPM / 情绪 / 前尾奏切入点）。 */
+    val smartMixService: cp.player.core.playback.smartmix.SmartMixService by smartMixServiceLazy
 
     private val aiLyricsTranslationLazy = lazy {
         AiLyricsTranslationService(
@@ -395,6 +412,7 @@ class MusicBackend private constructor(
             aiKaraokeAlignmentService = aiKaraokeAlignmentLazy.value,
             aiLyricsTranslationService = aiLyricsTranslationLazy.value,
             karaokeVocalEndService = karaokeVocalEndLazy.value,
+            smartMixService = smartMixServiceLazy.value,
         )
     }
 
@@ -657,17 +675,9 @@ class MusicBackend private constructor(
     /** 手动推送当前队列（`POST /api/v1/queue`），由接收端负责顺序播放。 */
     suspend fun pushQueue(): PushResult = performPushQueue()
 
-    /** 传输控制转发（play / pause / stop / next / previous）。 */
-    suspend fun pushTransport(action: String): PushResult =
-        pusher.transport(action).also { _lastPushResult.value = it }
-
     /** 探测接收端是否在线（`GET /api/health`）。 */
     suspend fun probeReceiver(): PushResult =
         pusher.health().also { _lastPushResult.value = it }
-
-    /** 清空接收端队列。 */
-    suspend fun clearReceiverQueue(): PushResult =
-        pusher.clearQueue().also { _lastPushResult.value = it }
 
     // ============ Provider 管理（见 MusicBackendProviders.kt） ============
 

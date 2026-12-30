@@ -26,11 +26,36 @@ import cp.player.core.util.SettingsStorage
  *   用户往往只想要「曲末别硬切」而不想每次重播都从静音爬上来。
  * @param fadeOut 是否在**曲末 / 切歌离开**时淡出。
  */
+enum class MixCurve(val key: String, val nativeCode: Int) {
+    AUTO("auto", -1),
+    EQUAL_POWER("equal_power", 0),
+    LINEAR("linear", 1),
+    SQRT("sqrt", 2),
+    S_CURVE("s_curve", 3),
+    ;
+
+    fun toFadeCurve(): FadeCurve.Curve = when (this) {
+        AUTO, EQUAL_POWER -> FadeCurve.Curve.EQUAL_POWER
+        LINEAR -> FadeCurve.Curve.LINEAR
+        SQRT -> FadeCurve.Curve.SQRT
+        S_CURVE -> FadeCurve.Curve.S_CURVE
+    }
+
+    companion object {
+        fun fromKey(raw: String?): MixCurve =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
 data class FadeConfig(
     val enabled: Boolean = false,
     val durationMs: Int = DEFAULT_DURATION_MS,
     val fadeIn: Boolean = true,
     val fadeOut: Boolean = true,
+    val smartMixEnabled: Boolean = false,
+    val curve: MixCurve = MixCurve.AUTO,
+    /** 是否缝合等功率稳压、分频段让位、滤镜扫频与混响拖尾等混合增强 DSP。 */
+    val crossfadeEnhanced: Boolean = true,
 ) {
     /** 时长是否落在合法区间（非法值一律由 [FadeSettings.read] 钳回区间）。 */
     val durationMsClamped: Int
@@ -79,6 +104,15 @@ object FadeSettings {
     /** 淡出开关。值：`"true"` / `"false"`。 */
     const val KEY_FADE_OUT = "fade_out"
 
+    /** 算法智能混音开关。值：`"true"` / `"false"`。 */
+    const val KEY_SMART_MIX_ENABLED = "fade_smart_mix_enabled"
+
+    /** 交叉淡入淡出曲线。值：`auto` / `equal_power` / `linear` / `sqrt` / `s_curve`。 */
+    const val KEY_CURVE = "fade_curve"
+
+    /** 交叉淡入淡出混合增强开关（等功率 + 分频段 + 滤镜扫频 + 混响拖尾 + 动态让位）。 */
+    const val KEY_CROSSFADE_ENHANCED = "fade_crossfade_enhanced"
+
     // -----------------------------------------------------------------------
     // 默认值
     // -----------------------------------------------------------------------
@@ -100,6 +134,14 @@ object FadeSettings {
     const val DEFAULT_FADE_IN = true
     const val DEFAULT_FADE_OUT = true
 
+    /** 智能混音默认**关**：保留用户原本的手动时长与原始听感偏好。 */
+    const val DEFAULT_SMART_MIX_ENABLED = false
+
+    val DEFAULT_CURVE = MixCurve.AUTO
+
+    /** 默认开启混合增强，让普通与智能交叉淡入淡出都拥有平滑听感。 */
+    const val DEFAULT_CROSSFADE_ENHANCED = true
+
     // -----------------------------------------------------------------------
     // 读 / 写
     // -----------------------------------------------------------------------
@@ -120,6 +162,9 @@ object FadeSettings {
             durationMs = duration,
             fadeIn = storage.boolean(KEY_FADE_IN, DEFAULT_FADE_IN),
             fadeOut = storage.boolean(KEY_FADE_OUT, DEFAULT_FADE_OUT),
+            smartMixEnabled = storage.boolean(KEY_SMART_MIX_ENABLED, DEFAULT_SMART_MIX_ENABLED),
+            curve = MixCurve.fromKey(storage.getString(KEY_CURVE)),
+            crossfadeEnhanced = storage.boolean(KEY_CROSSFADE_ENHANCED, DEFAULT_CROSSFADE_ENHANCED),
         )
     }
 
@@ -129,6 +174,9 @@ object FadeSettings {
         storage.putString(KEY_DURATION_MS, config.durationMsClamped.toString())
         storage.putString(KEY_FADE_IN, config.fadeIn.toString())
         storage.putString(KEY_FADE_OUT, config.fadeOut.toString())
+        storage.putString(KEY_SMART_MIX_ENABLED, config.smartMixEnabled.toString())
+        storage.putString(KEY_CURVE, config.curve.key)
+        storage.putString(KEY_CROSSFADE_ENHANCED, config.crossfadeEnhanced.toString())
     }
 
     private fun SettingsStorage.boolean(key: String, default: Boolean): Boolean =

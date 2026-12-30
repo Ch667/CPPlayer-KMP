@@ -42,7 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cp.player.app.i18n.CpStrings
 import cp.player.app.i18n.cpStrings
 import cp.player.app.ui.theme.CpMotion
@@ -137,7 +140,7 @@ internal fun MobileTabScaffold(
                         Icon(
                             CpAppBarIcons.Search,
                             contentDescription = s.navigation.tabSearch,
-                            modifier = Modifier.size(CpIconSize.list),
+                            modifier = Modifier.size(CpIconSize.action),
                         )
                     },
                     onClick = chrome.onOpenSearch,
@@ -151,7 +154,7 @@ internal fun MobileTabScaffold(
                     Icon(
                         CpAppBarIcons.Settings,
                         contentDescription = s.navigation.settings,
-                        modifier = Modifier.size(CpIconSize.list),
+                        modifier = Modifier.size(CpIconSize.action),
                     )
                 },
                 onClick = chrome.onOpenSettings,
@@ -165,7 +168,7 @@ internal fun MobileTabScaffold(
                         Icon(
                             CpAppBarIcons.Message,
                             contentDescription = s.navigation.messages,
-                            modifier = Modifier.size(CpIconSize.list),
+                            modifier = Modifier.size(CpIconSize.action),
                         )
                     },
                     onClick = chrome.onOpenMessages,
@@ -180,7 +183,7 @@ internal fun MobileTabScaffold(
                         Icon(
                             CpAppBarIcons.DynamicFeed,
                             contentDescription = s.navigation.tabDynamic,
-                            modifier = Modifier.size(CpIconSize.list),
+                            modifier = Modifier.size(CpIconSize.action),
                         )
                     },
                     onClick = chrome.onOpenDynamic,
@@ -190,21 +193,15 @@ internal fun MobileTabScaffold(
         }
     }
     AppScaffold(
-        title = { CpText(title, maxLines = 1) },
-        navigationIcon = {
-            CpHoverReveal(fullText = s.navigation.musicSpace) {
-                IconButton(
-                    onClick = chrome.onOpenSideSheet,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(
-                        CpAppBarIcons.Menu,
-                        contentDescription = s.navigation.musicSpace,
-                        modifier = Modifier.size(CpIconSize.list),
-                    )
-                }
-            }
+        title = {
+            CpAutoSizeText(
+                text = title,
+                minFontSize = 18.sp,
+                maxLines = 1,
+                modifier = Modifier.semantics { heading() },
+            )
         },
+        navigationIcon = {},
         topBarActions = actions,
         floatingActionButton = floatingActionButton,
         containerColor = if (LocalCustomInterfaceBackgroundActive.current) {
@@ -630,11 +627,12 @@ fun AppScaffold(
     val shellHost = LocalShellTopBarHost.current
     val windowChromeActive = LocalWindowChromeActive.current
     val shellTopBarState = LocalShellTopBarScrollState.current?.takeIf { !windowChromeActive }
+    val resolvedStyle = appBarStyle
     val actualScrollBehavior = when {
         scrollBehavior != null -> scrollBehavior
-        appBarStyle == CpAppBarStyle.Small && shellTopBarState != null ->
+        resolvedStyle == CpAppBarStyle.Small && shellTopBarState != null ->
             TopAppBarDefaults.pinnedScrollBehavior(state = shellTopBarState)
-        appBarStyle == CpAppBarStyle.Small ->
+        resolvedStyle == CpAppBarStyle.Small ->
             TopAppBarDefaults.pinnedScrollBehavior()
         shellTopBarState != null ->
             TopAppBarDefaults.exitUntilCollapsedScrollBehavior(state = shellTopBarState)
@@ -645,7 +643,10 @@ fun AppScaffold(
         onBackPressed != null && !windowChromeActive
     ) {
         {
-            CpBackButton(onClick = onBackPressed)
+            CpBackButton(
+                onClick = onBackPressed,
+                modifier = Modifier.padding(start = 12.dp, end = 8.dp),
+            )
         }
     } else {
         null
@@ -666,7 +667,7 @@ fun AppScaffold(
             actions = actionsSlot,
             scrollBehavior = actualScrollBehavior,
             subtitle = subtitle,
-            appBarStyle = appBarStyle,
+            appBarStyle = resolvedStyle,
             isContextual = isContextual,
             searchTopBar = searchTopBar,
             twoRowsTitle = twoRowsTitle,
@@ -718,7 +719,7 @@ fun AppScaffold(
                     subtitle = subtitle,
                     navigationIcon = navIconSlot ?: {},
                     actions = actionsSlot,
-                    style = appBarStyle,
+                    style = resolvedStyle,
                     scrollBehavior = actualScrollBehavior,
                     containerColor = actualTopBarContainerColor,
                     isContextual = isContextual,

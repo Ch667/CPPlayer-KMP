@@ -50,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
+import cp.player.app.ui.component.CpBackButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -114,7 +115,6 @@ import cp.player.app.ui.theme.loadCoverBitmap
 import cp.player.app.ui.util.UiEvents
 import cp.player.core.BackendResult
 import cp.player.core.ai.AiConfigManager
-import cp.player.core.insights.AnnualNarrativeLens
 import cp.player.core.insights.AnnualReportData
 import cp.player.core.insights.AnnualReportEngine
 import cp.player.core.music.CPMediaId
@@ -891,15 +891,12 @@ private fun AnnualTopChrome(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                FilledTonalIconButton(
+                CpBackButton(
                     onClick = onBack,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = buttonContainer,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                }
+                    contentDescription = strings.common.back,
+                    containerColor = buttonContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     CpText(
                         text = ins.annualScreenTitle(year),
@@ -929,7 +926,7 @@ private fun AnnualTopChrome(
                         selectedIndex = yearChoices.indexOf(year).coerceAtLeast(0),
                         labels = yearChoices.map { it.toString() },
                         onSelect = { idx -> yearChoices.getOrNull(idx)?.let(onSelectYear) },
-                        modifier = Modifier.width((yearChoices.size * 62).dp),
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
                 FilledTonalIconButton(

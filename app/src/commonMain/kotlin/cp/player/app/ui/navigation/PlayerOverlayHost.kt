@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import cp.player.app.platform.BackHandler
@@ -195,12 +196,21 @@ internal fun PlayerOverlayHost(
     }
 
     val navEventState = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        state = navEventState,
-        isBackEnabled = controller.isExpanded,
-        onBackCancelled = { if (controller.isExpanded) resetGesture() },
-        onBackCompleted = { dismiss() },
+    val parentDispatcherOwner = if (isAndroidPlatform()) LocalNavigationEventDispatcherOwner.current else null
+    val safeDispatcher = rememberCpNavigationEventDispatcherOwner(
+        enabled = controller.isExpanded,
+        parent = parentDispatcherOwner,
     )
+    CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides safeDispatcher.owner) {
+        if (safeDispatcher.aliveFlag[0]) {
+            NavigationBackHandler(
+                state = navEventState,
+                isBackEnabled = controller.isExpanded,
+                onBackCancelled = { if (controller.isExpanded) resetGesture() },
+                onBackCompleted = { dismiss() },
+            )
+        }
+    }
     val transitionState = navEventState.transitionState
     LaunchedEffect(transitionState, predictiveBackEnabled, desktopMotion) {
         if (transitionState is NavigationEventTransitionState.InProgress &&
@@ -253,6 +263,7 @@ internal fun PlayerOverlayHost(
         tween(CpMotion.PlayerExpandMs, easing = FastOutSlowInEasing)
     } else CpMotion.effects<Float>()
 
+    val smoothCorners = cp.player.app.ui.theme.LocalSmoothCornersEnabled.current
     Box(modifier.fillMaxSize()) {
         transition.AnimatedVisibility(
             visible = { it },
@@ -287,7 +298,13 @@ internal fun PlayerOverlayHost(
                     if (clip) {
                         val top = topScreenCorner * rounding
                         val bottom = bottomScreenCorner * rounding
-                        shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+                        shape = cp.player.app.ui.theme.cpCornerShape(
+                            topStart = top,
+                            topEnd = top,
+                            bottomEnd = bottom,
+                            bottomStart = bottom,
+                            smooth = smoothCorners,
+                        )
                     }
                 }
                 Box(Modifier.fillMaxSize().then(sheet)) {

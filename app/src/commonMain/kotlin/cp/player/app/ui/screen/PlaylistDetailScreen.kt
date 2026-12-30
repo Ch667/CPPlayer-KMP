@@ -1,15 +1,12 @@
 package cp.player.app.ui.screen
 
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,9 +39,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -62,8 +57,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,7 +78,6 @@ import cp.player.app.ui.anim.coverFlightTarget
 import cp.player.app.ui.component.AddSongsOptionsSheet
 import cp.player.app.ui.component.AddToPlaylistSheet
 import cp.player.app.ui.component.AppScaffold
-import cp.player.app.ui.component.CpAdaptiveListDetailScaffold
 import cp.player.app.ui.component.CpAlertDialog
 import cp.player.app.ui.component.CpAppBarIcons
 import cp.player.app.ui.component.CpAppBarStyle
@@ -93,10 +88,10 @@ import cp.player.app.ui.component.CpCoverPlaceholder
 import cp.player.app.ui.component.CpHoverReveal
 import cp.player.app.ui.component.CpIconSize
 import cp.player.app.ui.component.CpLoadingIndicator
+import cp.player.app.ui.component.CpSpacing
 import cp.player.app.ui.component.CpText
 import cp.player.app.ui.component.CpTopBarActionButton
 import cp.player.app.ui.component.LocalCustomInterfaceBackgroundActive
-import cp.player.app.ui.component.LocalMiniPlayerTailSpace
 import cp.player.app.ui.component.LocalShellTopBarHost
 import cp.player.app.ui.component.LocalWindowChromeActive
 import cp.player.app.ui.component.PlaylistMenuActions
@@ -108,7 +103,6 @@ import cp.player.app.ui.component.SongMenuActions
 import cp.player.app.ui.component.SongOptionsSheet
 import cp.player.app.ui.component.SourceSongsSelectionSheet
 import cp.player.app.ui.component.TopBarAction
-import cp.player.app.ui.component.TrackSelectionFloatingBar
 import cp.player.app.ui.component.cpPressScale
 import cp.player.app.ui.component.cpTopBarButtonSurface
 import cp.player.app.ui.component.playlistContextMenuItems
@@ -125,8 +119,7 @@ import cp.player.app.ui.theme.cpNestedSurface
 import cp.player.app.ui.theme.cpPageSurface
 import cp.player.app.ui.util.CoverPrefetcher
 import cp.player.app.ui.util.DesktopRouteTitle
-import cp.player.app.ui.util.LocalKeyboardSurfaceActive
-import cp.player.app.ui.util.PageSearchFocusRegistry
+import cp.player.app.ui.util.RegisterPageSearchFocus
 import cp.player.app.ui.util.UiEvents
 import cp.player.app.ui.util.formatPublishDate
 import cp.player.app.ui.util.formatTimeMs
@@ -223,22 +216,10 @@ fun PlaylistDetailContent(
     var inPlaylistSearchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
     var searchFocusNonce by remember { mutableStateOf(0) }
-    val searchSurfaceActive = cp.player.app.ui.util.LocalKeyboardSurfaceActive.current
-    val searchFocusEntry = remember {
-        cp.player.app.ui.util.PageSearchFocusRegistry.Entry(
-            surfaceActive = searchSurfaceActive,
-            isVisibleAndLaidOut = true,
-            onFocusSearch = {
-                isSearchActive = true
-                searchFocusNonce += 1
-                true
-            },
-        )
-    }
-    SideEffect { searchFocusEntry.surfaceActive = searchSurfaceActive }
-    DisposableEffect(searchFocusEntry) {
-        cp.player.app.ui.util.PageSearchFocusRegistry.register(searchFocusEntry)
-        onDispose { cp.player.app.ui.util.PageSearchFocusRegistry.unregister(searchFocusEntry) }
+    RegisterPageSearchFocus {
+        isSearchActive = true
+        searchFocusNonce++
+        true
     }
 
     // 破坏性操作（删除歌单 / 取消收藏 / 移除曲目）的二次确认。
@@ -317,11 +298,10 @@ fun PlaylistDetailContent(
     }
     val durationStr = if (state.tracks.isEmpty()) "…" else formatTimeMs(totalDurationMs)
 
-    // "添加"按钮：仅创建者可向歌单导入歌曲；云盘不是歌单，没有"向云盘导入"这个动作。
-    val openAddSongs: (() -> Unit)? = if (isCloudDrive) null else {
+    val openAddSongs: (() -> Unit)? = if (isCloudDrive || isDailyRecommend) null else {
         {
-        if (isOwner) showAddSongsOptions = true
-        else UiEvents.notify(s.library.creatorOnlyHint)
+            if (isOwner) showAddSongsOptions = true
+            else UiEvents.notify(s.library.creatorOnlyHint)
         }
     }
 
@@ -571,51 +551,10 @@ fun PlaylistDetailContent(
     if (!embedded) cp.player.app.ui.util.DesktopRouteTitle(summary.name)
 
     CompositionLocalProvider(LocalInPlaylistSearchFocusNonce provides searchFocusNonce) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compactContent: @Composable () -> Unit = {
-            NarrowLayout(
-                model = model,
-                state = state,
-                summary = summary,
-                displayTracks = displayTracks,
-                filteredTracks = filteredDisplayTracks,
-                trackCount = trackCount,
-                durationStr = durationStr,
-                currentTrackId = currentTrackId,
-                isOwner = isOwner,
-                isCloudDrive = isCloudDrive,
-                canDeleteTracks = isOwner || isCloudDrive,
-                isFavorite = playlistFavorite,
-                onToggleFavorite = if (isDailyRecommend) {
-                    { showSaveDailyDialog = true }
-                } else if (!isOwner && !isLocalPlaylist && !isCloudDrive) togglePlaylistFavorite else null,
-                onShare = onSharePlaylist,
-                onDelete = if (isOwner) confirmDeletePlaylist else null,
-                searchQuery = inPlaylistSearchQuery,
-                onSearchQueryChange = { inPlaylistSearchQuery = it },
-                isSearchActive = isSearchActive,
-                onToggleSearch = {
-                    isSearchActive = !isSearchActive
-                    if (!isSearchActive) inPlaylistSearchQuery = ""
-                },
-                onBack = { if (embedded) onEmbeddedBack?.invoke() else navigator.pop() },
-                onSongOptions = { optionsTarget = it },
-                onOpenPlaylistSheet = { showPlaylistSheet = true },
-                onAddSelectedToPlaylist = { addToPlaylistIds = state.selectedIds.toList() },
-                onAddTracks = openAddSongs,
-                onDownloadAll = confirmDownloadAll,
-                onRemoveSelected = confirmRemoveTracks,
-                buildSongActions = buildSongActions,
-                maxWidth = maxWidth,
-                isDailyRecommend = isDailyRecommend,
-                onSaveDailyToPlaylist = { showSaveDailyDialog = true },
-            )
-        }
-        WideLayout(
+        PlaylistDetailLayout(
             model = model,
             state = state,
             summary = summary,
-            playlist = playlist,
             displayTracks = displayTracks,
             filteredTracks = filteredDisplayTracks,
             trackCount = trackCount,
@@ -623,13 +562,9 @@ fun PlaylistDetailContent(
             currentTrackId = currentTrackId,
             isOwner = isOwner,
             isCloudDrive = isCloudDrive,
-            canDeleteTracks = isOwner || isCloudDrive,
-            isFavorite = playlistFavorite,
-            onToggleFavorite = if (isDailyRecommend) {
-                { showSaveDailyDialog = true }
-            } else if (!isOwner && !isLocalPlaylist && !isCloudDrive) togglePlaylistFavorite else null,
-            onShare = onSharePlaylist,
-            onDelete = if (isOwner) confirmDeletePlaylist else null,
+            onFavorite = togglePlaylistFavorite.takeUnless {
+                isDailyRecommend || isOwner || isLocalPlaylist || isCloudDrive || playlistFavorite
+            },
             searchQuery = inPlaylistSearchQuery,
             onSearchQueryChange = { inPlaylistSearchQuery = it },
             isSearchActive = isSearchActive,
@@ -647,11 +582,7 @@ fun PlaylistDetailContent(
             onRemoveSelected = confirmRemoveTracks,
             playlistMenu = playlistMenu,
             buildSongActions = buildSongActions,
-            isDailyRecommend = isDailyRecommend,
-            onSaveDailyToPlaylist = { showSaveDailyDialog = true },
-            compactContent = compactContent,
         )
-        }
     }
 
     // 歌单选项弹层
@@ -908,37 +839,24 @@ fun PlaylistDetailContent(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NarrowLayout(
+internal fun PlaylistNarrowScaffold(
     model: PlaylistDetailContract,
     state: PlaylistDetailUiState,
     summary: PlaylistSummary,
     displayTracks: List<TrackSummary>,
-    filteredTracks: List<TrackSummary>,
+    resultCount: Int,
     trackCount: Int,
     durationStr: String,
-    currentTrackId: String?,
     isOwner: Boolean,
     isCloudDrive: Boolean,
-    canDeleteTracks: Boolean,
-    isFavorite: Boolean,
-    onToggleFavorite: (() -> Unit)?,
-    onShare: (() -> Unit)?,
-    onDelete: (() -> Unit)?,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     isSearchActive: Boolean,
     onToggleSearch: () -> Unit,
     onBack: () -> Unit,
-    onSongOptions: (TrackSummary) -> Unit,
     onOpenPlaylistSheet: () -> Unit,
-    onAddSelectedToPlaylist: () -> Unit,
-    onAddTracks: (() -> Unit)?,
-    onDownloadAll: () -> Unit,
-    onRemoveSelected: (List<String>) -> Unit,
-    buildSongActions: @Composable (TrackSummary, Int) -> SongMenuActions,
-    isDailyRecommend: Boolean = false,
-    onSaveDailyToPlaylist: (() -> Unit)? = null,
-    maxWidth: Dp = 360.dp,
+    maxWidth: Dp,
+    content: @Composable () -> Unit,
 ) {
     val s = cpStrings()
     val windowChromeActive = LocalWindowChromeActive.current
@@ -971,27 +889,11 @@ internal fun NarrowLayout(
     val onToggleSelectionMode: () -> Unit = {
         if (state.selectionMode) model.exitSelection() else model.enterSelection()
     }
-    val allSelected = displayTracks.isNotEmpty() && displayTracks.all { it.id in state.selectedIds }
-    val miniTail = LocalMiniPlayerTailSpace.current.coerceAtLeast(0.dp)
-    val floatingBottomOffset = (if (miniTail > 0.dp) miniTail + 8.dp else 16.dp).coerceAtLeast(0.dp)
-    val hasNavigationIcon = state.selectionMode || !windowChromeActive
-    // 搜索展开时右侧仍保留多选按钮（4dp 间距 + 40dp 按钮），从可用宽度里扣掉，
-    // 避免展开后的搜索栏把多选按钮挤出顶栏。
-    val retainedSelectWidth = 44.dp
-    val searchExpandedWidth = minOf(
-        maxWidth - (if (hasNavigationIcon) 56.dp else 16.dp) - retainedSelectWidth - 20.dp,
-        400.dp,
-    ).coerceAtLeast(160.dp)
-    val searchProgress by animateFloatAsState(
-        targetValue = if (isSearchActive) 1f else 0f,
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "playlistTopBarSearch",
-    )
     val statusLabel = when {
         isCloudDrive -> s.library.cloudDrive
-        isOwner -> "我创建的"
-        isFavorite -> "已收藏"
-        else -> "公开歌单"
+        isOwner -> s.contextMenu.ownedPlaylist
+        state.isFavorite -> s.contextMenu.favoritedPlaylist
+        else -> s.contextMenu.publicPlaylist
     }
     val trackCountLabel = s.library.trackCountLabel(trackCount, durationStr)
     val headerCoverUrl = summary.coverUrl?.takeIf { it.isNotBlank() } ?: displayTracks.firstOrNull()?.coverUrl
@@ -1031,46 +933,19 @@ internal fun NarrowLayout(
                                         targetSizeDp = 56.dp,
                                         placeholderBucketPx = 256,
                                     ),
-                                    contentDescription = summary.name,
+                                    contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
                         }
                     }
-                    Column(
+                    TrackListTitleDetails(
+                        title = summary.name,
+                        status = statusLabel,
+                        metadata = trackCountLabel,
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        CpAutoSizeText(
-                            text = summary.name,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 2,
-                            minFontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Surface(shape = CircleShape, color = cpNestedSurface()) {
-                                CpText(
-                                    text = statusLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
-                            CpText(
-                                text = trackCountLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    )
                 }
             } else {
                 CpAutoSizeText(
@@ -1104,180 +979,66 @@ internal fun NarrowLayout(
         pageVisibility = playlistPageVisibility,
         containerColor = if (LocalCustomInterfaceBackgroundActive.current) Color.Transparent else cpPageSurface(),
         actions = {
-            // 多选态同样保留搜索入口；搜索激活时搜索栏在两种模式下都可用。
-            PlaylistTopBarSearchBar(
+            TrackListTopBarActions(
+                maxWidth = maxWidth,
+                hasNavigationIcon = state.selectionMode || !windowChromeActive,
                 query = searchQuery,
                 onQueryChange = onSearchQueryChange,
                 isActive = isSearchActive,
                 onToggleActive = onToggleSearch,
-                resultCount = filteredTracks.size,
-                expandedWidth = searchExpandedWidth,
-                progress = searchProgress,
-                searchContentDescription = s.common.search,
-            )
-
-            // 搜索展开时只收起「更多」，多选按钮始终保留且可点击。
-            val moreSlotWidth = 44.dp * (1f - searchProgress)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .width(retainedSelectWidth + moreSlotWidth)
-                    .clipToBounds(),
-            ) {
-                Spacer(Modifier.width(4.dp))
-                CpTopBarActionButton(
-                    action = TopBarAction(
-                        icon = {
-                            Icon(
-                                imageVector = CpAppBarIcons.SelectAll,
-                                contentDescription = if (state.selectionMode) s.library.exitSelection else s.library.selectAll,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                        onClick = onToggleSelectionMode,
-                    ),
-                    selected = state.selectionMode,
-                )
-                Box(
-                    modifier = Modifier
-                        .width(moreSlotWidth)
-                        .clipToBounds()
-                        .graphicsLayer {
-                            alpha = (1f - searchProgress * 1.5f).coerceIn(0f, 1f)
-                            scaleX = 1f - searchProgress * 0.08f
-                            scaleY = 1f - searchProgress * 0.08f
-                        },
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.requiredWidth(44.dp),
-                    ) {
-                        Spacer(Modifier.width(4.dp))
-                        CpTopBarActionButton(
-                            action = TopBarAction(
-                                icon = {
-                                    Icon(
-                                        imageVector = CpAppBarIcons.MoreVert,
-                                        contentDescription = s.library.moreOptions,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = onOpenPlaylistSheet,
-                            ),
-                            enabled = searchProgress < 0.5f,
-                        )
-                    }
-                }
-            }
-        },
-    ) { _ ->
-        Box(Modifier.fillMaxSize()) {
-            TrackList(
-                model = model,
-                state = state,
-                allTracks = displayTracks,
-                displayTracks = filteredTracks,
-                currentTrackId = currentTrackId,
-                withHero = !state.selectionMode,
-                layoutKey = "narrow",
-                showInlineSearchBar = false,
-                summary = summary,
-                isOwner = isOwner,
-                isFavorite = isFavorite,
-                onToggleFavorite = onToggleFavorite,
-                onShare = onShare,
-                onDelete = onDelete,
-                searchQuery = searchQuery,
-                onSearchQueryChange = onSearchQueryChange,
-                isSearchActive = isSearchActive,
-                onToggleSearch = onToggleSearch,
-                onSongOptions = onSongOptions,
-                onSortClick = onOpenPlaylistSheet,
-                onAddTracks = onAddTracks,
-                onDownloadAll = onDownloadAll,
-                onEnterSelection = onToggleSelectionMode,
+                resultCount = resultCount,
+                selectionMode = state.selectionMode,
+                selectionLabel = if (state.selectionMode) s.library.exitSelection else s.library.selectAll,
+                onToggleSelection = onToggleSelectionMode,
                 onMore = onOpenPlaylistSheet,
-                buildSongActions = buildSongActions,
-                canDeleteTracks = canDeleteTracks,
-                onAddSelectedToPlaylist = onAddSelectedToPlaylist,
-                onRemoveSelected = onRemoveSelected,
-                isDailyRecommend = isDailyRecommend,
-                onSaveDailyToPlaylist = onSaveDailyToPlaylist,
             )
-
-            TrackSelectionFloatingBar(
-                visible = state.selectionMode,
-                allSelected = allSelected,
-                canSelectAll = displayTracks.isNotEmpty(),
-                hasSelection = state.selectedIds.isNotEmpty(),
-                canDeleteTracks = canDeleteTracks,
-                deleteLabel = if (isCloudDrive) s.account.cloudDelete else s.library.removeFromPlaylist,
-                onToggleSelectAll = { model.toggleSelectAll() },
-                onQueueSelected = {
-                    model.queueSelected(s)
-                    model.exitSelection()
-                },
-                onDownloadSelected = {
-                    val selectedTracks = displayTracks.filter { it.id in state.selectedIds }
-                    if (selectedTracks.isNotEmpty()) {
-                        AppModel.downloadTracks(selectedTracks)
-                        model.exitSelection()
-                    }
-                },
-                onAddSelectedToPlaylist = onAddSelectedToPlaylist,
-                onRemoveSelected = { onRemoveSelected(state.selectedIds.toList()) },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = floatingBottomOffset),
-            )
-        }
-    }
+        },
+    ) { _ -> content() }
 }
 
-// 宽屏布局见 PlaylistDetailLayouts.kt，曲目列表与 Hero/动作控件见 PlaylistDetailTrackList.kt
-
-/**
- * 顶栏无缝伸缩搜索栏（旧版自实现，回退自 M3E AppBarWithSearch）。
- *
- * 未激活时：作为一个普通的 40dp 纯图标圆钮嵌入顶栏右侧动作区，不为展开态预留固定空间；
- * 点击激活时：随 [progress] 平滑向左扩展成带输入框、清空按钮、结果计数徽标与关闭按钮的完整搜索栏。
- */
+/** 专辑和歌单共用。展开搜索时只收起“更多”，给多选按钮保留一个完整的触控区。 */
 @Composable
-internal fun PlaylistTopBarSearchBar(
+internal fun TrackListTopBarActions(
+    maxWidth: Dp,
+    hasNavigationIcon: Boolean,
     query: String,
     onQueryChange: (String) -> Unit,
     isActive: Boolean,
     onToggleActive: () -> Unit,
     resultCount: Int,
-    expandedWidth: Dp,
-    progress: Float,
-    modifier: Modifier = Modifier,
-    searchContentDescription: String = cpStrings().common.search,
+    selectionLabel: String,
+    onToggleSelection: () -> Unit,
+    onMore: () -> Unit,
+    selectionMode: Boolean = false,
     hint: String = cpStrings().library.trackSearchHint,
     countLabel: (Int) -> String = cpStrings().library::trackSearchResultCount,
-    clearContentDescription: String = cpStrings().library.trackSearchClear,
-    closeContentDescription: String = cpStrings().library.trackSearchClose,
 ) {
-    val width = 40.dp + (expandedWidth - 40.dp) * progress
+    val s = cpStrings()
+    val buttonWidth = CpSpacing.touchTarget
+    val expandedWidth = (maxWidth - (if (hasNavigationIcon) 56.dp else 16.dp) - buttonWidth - 20.dp)
+        .coerceIn(160.dp, 400.dp)
+    val progress by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = CpMotion.effects(),
+        label = "trackListSearch",
+    )
+    val width = buttonWidth + (expandedWidth - buttonWidth) * progress
+    val compact = expandedWidth < 300.dp || LocalDensity.current.fontScale >= 1.3f
+    val showLeadingIcon = !isActive || query.isEmpty() || !compact
+    val resultLabel = countLabel(resultCount)
     val focusRequester = remember { FocusRequester() }
     val interactionSource = remember { MutableInteractionSource() }
     val focusNonce = LocalInPlaylistSearchFocusNonce.current
 
-    LaunchedEffect(isActive, focusNonce) {
-        if (isActive) {
-            if (width < expandedWidth * 0.95f) {
-                kotlinx.coroutines.delay(260)
-            }
-            try {
-                focusRequester.requestFocus()
-            } catch (_: Exception) {}
-        }
+    // 等输入框挂载且展开后再聚焦，跟随系统动画速度。
+    if (isActive && progress >= 0.95f) {
+        LaunchedEffect(focusNonce) { focusRequester.requestFocus() }
     }
 
     Surface(
-        modifier = modifier
+        modifier = Modifier
             .width(width)
-            .height(40.dp)
+            .height(48.dp)
             .then(if (!isActive) Modifier.cpPressScale(interactionSource) else Modifier),
         shape = CircleShape,
         color = cpTopBarButtonSurface().copy(alpha = progress.coerceIn(0f, 1f)),
@@ -1290,20 +1051,20 @@ internal fun PlaylistTopBarSearchBar(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Icon(
-                imageVector = CpAppBarIcons.Search,
-                contentDescription = if (isActive) null else searchContentDescription,
-                tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(start = 10.dp + 2.dp * progress)
-                    .size(20.dp),
-            )
+            if (showLeadingIcon) {
+                Icon(
+                    imageVector = CpAppBarIcons.Search,
+                    contentDescription = if (isActive) null else s.common.search,
+                    tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp).size(24.dp),
+                )
+            }
 
             if (progress > 0.05f) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 38.dp, end = 6.dp)
+                        .padding(start = if (showLeadingIcon) 44.dp else 12.dp)
                         .graphicsLayer { alpha = ((progress - 0.05f) / 0.65f).coerceIn(0f, 1f) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1312,6 +1073,7 @@ internal fun PlaylistTopBarSearchBar(
                         onValueChange = onQueryChange,
                         modifier = Modifier
                             .weight(1f)
+                            .semantics { if (query.isNotEmpty()) stateDescription = resultLabel }
                             .focusRequester(focusRequester),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface,
@@ -1342,7 +1104,8 @@ internal fun PlaylistTopBarSearchBar(
                             color = cpNestedSurface(),
                         ) {
                             CpText(
-                                text = countLabel(resultCount),
+                                text = if (compact) resultCount.toString() else resultLabel,
+                                maxLines = 1,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1351,11 +1114,11 @@ internal fun PlaylistTopBarSearchBar(
                         Spacer(Modifier.width(4.dp))
                         IconButton(
                             onClick = { onQueryChange("") },
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = clearContentDescription,
+                                contentDescription = s.library.trackSearchClear,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -1364,16 +1127,67 @@ internal fun PlaylistTopBarSearchBar(
 
                     IconButton(
                         onClick = onToggleActive,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = closeContentDescription,
+                            imageVector = CpAppBarIcons.Back,
+                            contentDescription = s.library.trackSearchClose,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
                     }
                 }
+            }
+        }
+    }
+
+    val moreSlotWidth = buttonWidth * (1f - progress)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .width(buttonWidth + moreSlotWidth)
+            .clipToBounds(),
+    ) {
+        CpTopBarActionButton(
+            action = TopBarAction(
+                icon = {
+                    Icon(
+                        imageVector = CpAppBarIcons.SelectAll,
+                        contentDescription = selectionLabel,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                onClick = onToggleSelection,
+            ),
+            selected = selectionMode,
+        )
+        Box(
+            modifier = Modifier
+                .width(moreSlotWidth)
+                .clipToBounds()
+                .graphicsLayer {
+                    alpha = (1f - progress * 1.5f).coerceIn(0f, 1f)
+                    scaleX = 1f - progress * 0.08f
+                    scaleY = 1f - progress * 0.08f
+                },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.requiredWidth(buttonWidth),
+            ) {
+                CpTopBarActionButton(
+                    action = TopBarAction(
+                        icon = {
+                            Icon(
+                                imageVector = CpAppBarIcons.MoreVert,
+                                contentDescription = s.library.moreOptions,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = onMore,
+                    ),
+                    enabled = progress < 0.5f,
+                )
             }
         }
     }

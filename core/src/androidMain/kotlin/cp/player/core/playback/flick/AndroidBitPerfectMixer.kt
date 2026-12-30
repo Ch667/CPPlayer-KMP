@@ -8,6 +8,7 @@ import android.media.AudioMixerAttributes
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import cp.player.core.monitor.AppLog
 
 /**
  * Android 14+ (API 34–37.1) 系统级 USB DAC Bit-Perfect Mixer 控制器。
@@ -44,10 +45,11 @@ internal class AndroidBitPerfectMixer(
         sampleRate: Int,
         bitDepth: Int,
         channels: Int,
+        preferredDeviceId: String? = null,
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
         val am = audioManager ?: return false
-        return applyApi34(am, sampleRate, bitDepth, channels)
+        return applyApi34(am, sampleRate, bitDepth, channels, preferredDeviceId)
     }
 
     @Synchronized
@@ -72,8 +74,9 @@ internal class AndroidBitPerfectMixer(
         sampleRate: Int,
         bitDepth: Int,
         channels: Int,
+        preferredDeviceId: String? = null,
     ): Boolean {
-        val targetDevice = findUsbAudioOutputDevice(am)
+        val targetDevice = findUsbAudioOutputDevice(am, preferredDeviceId)
         if (targetDevice == null) {
             clear()
             return false
@@ -95,7 +98,15 @@ internal class AndroidBitPerfectMixer(
             sampleRate = sampleRate,
             bitDepth = bitDepth,
             channels = channels,
-        ) ?: return false
+        ) ?: run {
+            AppLog.usb(
+                AppLog.Level.DEBUG,
+                TAG,
+                "Bit-Perfect mixer skipped: no matching attributes for ${sampleRate}Hz/${bitDepth}bit/${channels}ch on '${targetDevice.productName}'",
+                "candidates=${supported.size}",
+            )
+            return false
+        }
 
         val currentPreferred = runCatching {
             am.getPreferredMixerAttributes(mediaAttributes, targetDevice)
@@ -103,6 +114,11 @@ internal class AndroidBitPerfectMixer(
         if (currentPreferred == chosen) {
             appliedDeviceId = targetDevice.id
             appliedDevice = targetDevice
+            AppLog.usb(
+                AppLog.Level.DEBUG,
+                TAG,
+                "Bit-Perfect mixer already active on '${targetDevice.productName}' (${chosen.format.sampleRate}Hz)",
+            )
             return true
         }
 
@@ -110,6 +126,7 @@ internal class AndroidBitPerfectMixer(
             am.setPreferredMixerAttributes(mediaAttributes, targetDevice, chosen)
         }.onFailure {
             Log.w(TAG, "setPreferredMixerAttributes failed on ${targetDevice.productName}: ${it.message}")
+            AppLog.usb(AppLog.Level.WARN, TAG, "setPreferredMixerAttributes failed on '${targetDevice.productName}'", throwable = it)
         }.getOrDefault(false)
 
         if (ok) {
@@ -120,6 +137,11 @@ internal class AndroidBitPerfectMixer(
                 "Applied Bit-Perfect mixer on '${targetDevice.productName}' " +
                     "(rate=${chosen.format.sampleRate}, encoding=${chosen.format.encoding}, ch=${chosen.format.channelCount})",
             )
+            AppLog.usb(
+                AppLog.Level.INFO,
+                TAG,
+                "Applied Bit-Perfect mixer on '${targetDevice.productName}' (${chosen.format.sampleRate}Hz, enc=${chosen.format.encoding}, ch=${chosen.format.channelCount})",
+            )
         }
         return ok
     }
@@ -128,15 +150,17 @@ internal class AndroidBitPerfectMixer(
     private fun clearApi34(am: AudioManager, device: AudioDeviceInfo) {
         runCatching {
             am.clearPreferredMixerAttributes(mediaAttributes, device)
+            AppLog.usb(AppLog.Level.DEBUG, TAG, "Cleared Bit-Perfect mixer on '${device.productName}'")
         }.onFailure {
             Log.d(TAG, "clearPreferredMixerAttributes failed: ${it.message}")
+            AppLog.usb(AppLog.Level.DEBUG, TAG, "clearPreferredMixerAttributes failed on '${device.productName}'", throwable = it)
         }
     }
 
-    private fun findUsbAudioOutputDevice(am: AudioManager): AudioDeviceInfo? {
+    private fun findUsbAudioOutputDevice(am: AudioManager, preferredDeviceId: String? = null): AudioDeviceInfo? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
         val devices = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull() ?: return null
-        return devices.firstOrNull { info ->
+        val usbDevices = devices.filter { info ->
             info.isSink && when (info.type) {
                 AudioDeviceInfo.TYPE_USB_DEVICE,
                 AudioDeviceInfo.TYPE_USB_HEADSET,
@@ -144,6 +168,16 @@ internal class AndroidBitPerfectMixer(
                 else -> false
             }
         }
+        if (usbDevices.isEmpty()) return null
+        val pref = preferredDeviceId?.trim().orEmpty()
+        if (pref.isNotEmpty()) {
+            usbDevices.firstOrNull { it.id.toString() == pref }?.let { return it }
+            usbDevices.firstOrNull {
+                val pName = it.productName?.toString().orEmpty()
+                pName.isNotBlank() && pref.contains(pName.trim().lowercase())
+            }?.let { return it }
+        }
+        return usbDevices.firstOrNull()
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)

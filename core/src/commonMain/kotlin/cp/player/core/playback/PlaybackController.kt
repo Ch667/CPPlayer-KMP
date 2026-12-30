@@ -164,6 +164,18 @@ interface PlaybackController {
         targetLanguageOverride: String? = null,
     ): Result<Int> = Result.failure(UnsupportedOperationException("当前播放器不支持 AI 歌词翻译"))
 
+    /**
+     * 原地更新指定曲目的展示元数据（与可选自定义歌词），不中断当前播放。
+     *
+     * 用于歌曲信息编辑、一键替换或外部编辑器（如 Lyrico）保存返回后的即时刷新。
+     * 默认空实现，确保测试假实现无需改动。
+     */
+    fun updateTrackMetadata(
+        mediaId: String,
+        updated: cp.player.core.music.TrackSummary,
+        overrideLyrics: String? = null,
+    ) {}
+
     // ============ 音效 ============
 
     /**
@@ -208,6 +220,14 @@ interface PlaybackController {
      */
     fun setPlaybackSpeed(speed: Float) {}
 
+    /** 当前平台是否支持独立变调（pitch shift）。不支持的引擎默认 false。 */
+    val supportsPlaybackPitch: Boolean get() = false
+
+    /**
+     * 设置音高系数，`1.0` = 原调，实现自行夹紧范围（`0.5..2.0`）。不支持时静默忽略。
+     */
+    fun setPlaybackPitch(pitch: Float) {}
+
     // ============ 淡入淡出 ============
 
     /**
@@ -223,6 +243,16 @@ interface PlaybackController {
 
     /** 当前生效的淡入淡出配置（设置页用来回填控件）。默认关闭。 */
     fun fadeConfiguration(): FadeConfig = FadeConfig.OFF
+
+    /** 当前「当前曲 → 下一曲」计算出的智能混音方案（关闭或队列无下一首时为 null）。 */
+    val smartMixPlan: StateFlow<cp.player.core.playback.smartmix.SmartMixPlan?>
+        get() = NoSmartMixPlan
+
+    /** 注入可选的外部歌曲情绪/风格提示（例如来自 AI 歌曲画像缓存）。 */
+    fun setSmartMixMoodHintProvider(provider: (mediaId: String) -> cp.player.core.playback.smartmix.SongMoodHint?) {}
+
+    /** 手动触发重算当前智能混音方案（如队列或情绪标签更新后）。 */
+    fun refreshSmartMixPlan() {}
 
     // ============ 智能逐字歌词 (Beta) ============
 
@@ -257,8 +287,49 @@ interface PlaybackController {
     /** 后台/低内存时裁剪非活跃缓存（歌词缓存等），默认空实现。 */
     fun trimInMemoryCaches() {}
 
+    // ============ 输出设备、信号路径、ReplayGain 与蓝牙延迟补偿 ============
+
+    /** 当前是否处于独占直通模式（Windows WASAPI Exclusive / Android USB Exclusive）。 */
+    val supportsExclusiveAudio: Boolean get() = false
+
+    /** 当前是否正走 UAC2 USB 独占直通会话。 */
+    val isUsbDirectActive: Boolean get() = false
+
+    /** 当前是否已应用 Android 14+ Bit-Perfect Mixer。 */
+    val isBitPerfectMixerActive: Boolean get() = false
+
+    /** 当前 USB DAC 硬件状态快照（非 USB 独占模式为 null）。 */
+    val usbHardwareStatus: UsbHardwareStatus? get() = null
+
+    /** 设置首选输出设备 ID（空串表示跟随系统默认）。 */
+    fun setPreferredOutputDevice(deviceId: String) {}
+
+    /** 设置歌词/频谱延迟偏移补偿（ms，正值延后歌词以匹配蓝牙 A2DP 延迟）。 */
+    fun setLyricLatencyOffsetMs(offsetMs: Int) {}
+
+    /** 更新 ReplayGain 2.0 静态增益配置。 */
+    fun setReplayGainConfig(config: ReplayGainConfig) {}
+
+    /** 更新当前播放曲目的 ReplayGain / R128 标签。 */
+    fun setCurrentTrackReplayGain(tags: ReplayGainTags?) {}
+
+    /** 当前实际生效的 ReplayGain 增益（dB），供信号路径诊断展示。 */
+    val activeReplayGainDb: Float get() = 0f
+
+    /** 设置全局安全音量上限（10..100%）。 */
+    fun setMaxSafeVolumePercent(percent: Int) {}
+
+    /** 设置当前设备档案的安全音量上限（0.1..1.0）。 */
+    fun setDeviceMaxVolumeLimit(limit: Float) {}
+
+    /** 在切换输出设备或蓝牙唤醒前导保护时触发平滑音量渐入。 */
+    fun applyVolumeRamp(durationMs: Long) {}
+
     companion object {
         /** [setSleepTimer] 特殊值：播完当前曲目后暂停。 */
         const val SLEEP_AFTER_TRACK = 0
     }
 }
+
+private val NoSmartMixPlan: StateFlow<cp.player.core.playback.smartmix.SmartMixPlan?> =
+    kotlinx.coroutines.flow.MutableStateFlow(null)

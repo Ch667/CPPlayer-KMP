@@ -7,7 +7,6 @@ package cp.player.app.ui.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -24,6 +23,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -65,16 +65,16 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.carousel.CarouselItemDrawInfo
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.toPath
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -106,7 +106,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -130,35 +129,31 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
+import coil3.compose.AsyncImage
+import cp.player.app.ui.feedback.CpHaptic
+import cp.player.app.ui.feedback.LocalCpHaptics
 import cp.player.app.ui.theme.CpMotion
 import cp.player.app.ui.theme.cpNestedSurface
+import cp.player.app.ui.util.formatTimeMs
 import cp.player.app.ui.util.rememberCoverImageRequest
-import coil3.compose.AsyncImage
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.pow
-import kotlin.math.roundToInt
-import kotlin.math.sign
-import kotlin.math.sin
 
 /**
  * Material 3 Expressive 官方 7 种核心有机多边形序列（与 `LoadingIndicatorDefaults` 同源），
  * 用于封面裁剪、形状徽章与个性化造型选择。
  */
-val CpCoverPolygons: List<RoundedPolygon>
-    get() = listOf(
-        MaterialShapes.SoftBurst,
-        MaterialShapes.Cookie9Sided,
-        MaterialShapes.Pentagon,
-        MaterialShapes.Pill,
-        MaterialShapes.Sunny,
-        MaterialShapes.Cookie4Sided,
-        MaterialShapes.Oval,
-    )
+val CpCoverPolygons = listOf(
+    MaterialShapes.SoftBurst,
+    MaterialShapes.Cookie9Sided,
+    MaterialShapes.Pentagon,
+    MaterialShapes.Pill,
+    MaterialShapes.Sunny,
+    MaterialShapes.Cookie4Sided,
+    MaterialShapes.Oval,
+)
 
 /**
  * 把归一化后的 `RoundedPolygon` 或两个多边形之间的 `Morph` 按当前容器尺寸缩放并居中为 Compose [Shape]。
@@ -203,93 +198,9 @@ class CpMorphShape(
     }
 }
 
-/**
- * 连续圆角（squircle）形状：直边保持笔直，四角用超椭圆（n≈[smoothness]）采样曲线，
- * 曲率从直边的 0 平滑过渡，没有普通 `RoundedCornerShape` 在「直边 ↔ 圆弧」交接处的曲率
- * 突变，观感更柔和、有机（PixelPlayerOSS 在关键大卡上使用的同类连续圆角手法）。
- *
- * 纯 Compose [Path] 实现，commonMain / 桌面 / Android 通用 —— 不依赖 Android-only 的
- * racra `AbsoluteSmoothCornerShape`（那条路在桌面 JVM 源集拿不到 `android.graphics`）。
- *
- * 半径语义与 `RoundedCornerShape` 一致（[cornerRadius] 即圆角半径）；[smoothness] 越大越
- * 接近「方中带圆」的连续角（4 左右接近 iOS / PixelPlayer 的 squircle 手感），2 退化为接近
- * 普通圆弧。静态形状、无自带动画；需要按压形变时配合 `graphicsLayer` 或动画换半径即可。
- */
-class CpSmoothCornerShape(
-    private val cornerRadius: Dp,
-    private val smoothness: Float = 4f,
-) : Shape {
-
-    private data class Corner(val cx: Double, val cy: Double, val a0: Double, val a1: Double)
-
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val w = size.width
-        val h = size.height
-        val r = with(density) { cornerRadius.toPx() }.coerceIn(0f, minOf(w, h) / 2f)
-        val path = Path()
-        if (r <= 0.5f) {
-            path.addRect(Rect(0f, 0f, w, h))
-            return Outline.Generic(path)
-        }
-
-        val n = smoothness.coerceAtLeast(2f).toDouble()
-        val rd = r.toDouble()
-        val steps = 26
-
-        // 超椭圆角点：以 (cx, cy) 为该角圆弧中心、半径 rd，取角度 theta 处的外四分之一弧点。
-        // n=2 是普通圆；n>2 时曲线更贴直边、在角部更方满，即连续圆角（squircle）。
-        fun cornerPoint(cx: Double, cy: Double, theta: Double): Offset {
-            val c = cos(theta)
-            val s = sin(theta)
-            val e = 2.0 / n
-            val x = cx + rd * sign(c) * abs(c).pow(e)
-            val y = cy + rd * sign(s) * abs(s).pow(e)
-            return Offset(x.toFloat(), y.toFloat())
-        }
-
-        // 顺时针绕四角：TL(π→3π/2) → TR(3π/2→2π) → BR(0→π/2) → BL(π/2→π)。
-        // 每段弧的 i=0 采样点正是上一条直边的终点，lineTo 过去即自动连上直边，无需手动画线；
-        // 末角结束后 close() 补上左边。角度端点的浮点误差在亚像素级，不影响填充。
-        val corners = listOf(
-            Corner(rd, rd, PI, 3.0 * PI / 2.0),
-            Corner(w - rd, rd, 3.0 * PI / 2.0, 2.0 * PI),
-            Corner(w - rd, h - rd, 0.0, PI / 2.0),
-            Corner(rd, h - rd, PI / 2.0, PI),
-        )
-
-        corners.forEachIndexed { index, corner ->
-            for (i in 0..steps) {
-                val t = i / steps.toDouble()
-                val theta = corner.a0 + (corner.a1 - corner.a0) * t
-                val p = cornerPoint(corner.cx, corner.cy, theta)
-                if (index == 0 && i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
-            }
-        }
-        path.close()
-        return Outline.Generic(path)
-    }
-
-    override fun equals(other: Any?): Boolean =
-        other is CpSmoothCornerShape &&
-            other.cornerRadius == cornerRadius &&
-            other.smoothness == smoothness
-
-    override fun hashCode(): Int = 31 * cornerRadius.hashCode() + smoothness.hashCode()
-}
-
 /** 按稳定键值映射到 7 种有机多边形之一（同一首歌始终对应同一轮廓）。 */
-fun cpArtworkPolygonForKey(key: String): RoundedPolygon {
-    val polygons = CpCoverPolygons
-    val idx = ((key.hashCode() % polygons.size) + polygons.size) % polygons.size
-    return polygons[idx]
-}
-
-/** [cpArtworkPolygonForKey] 对应的 [Shape] 快捷工厂。 */
-fun cpArtworkShapeForKey(key: String): Shape = CpMorphShape(cpArtworkPolygonForKey(key))
+private fun cpArtworkPolygonForKey(key: String): RoundedPolygon =
+    CpCoverPolygons[key.hashCode().mod(CpCoverPolygons.size)]
 
 /**
  * 嵌入有机多边形色块内的 M3E 图标徽章（用于空状态、默认头像、分类浏览卡等）。
@@ -891,6 +802,34 @@ fun CpPlayerModeBar(
     val segmentHeight = barHeight - outerInset * 2
     val edgeRadius = (segmentHeight - touchInset * 2) / 2
     val iconSize = 24.dp * scale
+    val trailingInteraction = remember { MutableInteractionSource() }
+    val trailingPressed by trailingInteraction.collectIsPressedAsState()
+    val trailingLatched = rememberPressLatch(trailingPressed, holdMillis = 120L)
+    val trailingCorner by animateDpAsState(
+        targetValue = when {
+            trailingLatched -> 16.dp * scale
+            trailingActive -> 18.dp * scale
+            else -> barHeight / 2
+        },
+        animationSpec = CpMotion.spatialFast(),
+        label = "cp-mode-trailing-corner",
+    )
+    val trailingShape = cp.player.app.ui.theme.rememberCpCornerShape(trailingCorner.coerceAtLeast(0.dp))
+    val trailingInnerCorner by animateDpAsState(
+        targetValue = when {
+            trailingLatched -> 12.dp * scale
+            trailingActive -> 14.dp * scale
+            else -> (barHeight - frameInset * 2) / 2
+        },
+        animationSpec = CpMotion.spatialFast(),
+        label = "cp-mode-trailing-inner-corner",
+    )
+    val trailingInnerShape = cp.player.app.ui.theme.rememberCpCornerShape(trailingInnerCorner.coerceAtLeast(0.dp))
+    val trailingFill by animateColorAsState(
+        targetValue = if (trailingActive) scheme.primaryFixed else scheme.onSurface.copy(alpha = 0.08f),
+        animationSpec = CpMotion.effectsFast(),
+        label = "cp-mode-trailing-fill",
+    )
 
     Row(
         modifier = modifier,
@@ -901,12 +840,12 @@ fun CpPlayerModeBar(
             Box(
                 Modifier
                     .weight(1f)
-                    .background(scheme.surfaceContainerLowest.copy(alpha = 0.7f), CircleShape)
+                    .background(scheme.surfaceContainerLowest.copy(alpha = 0.72f), CircleShape)
                     .padding(horizontal = frameInset, vertical = outerInset),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp * scale),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp * scale),
                 ) {
                     segments.forEachIndexed { idx, seg ->
                         CpModeSegmentItem(
@@ -930,19 +869,19 @@ fun CpPlayerModeBar(
 
         Surface(
             onClick = onTrailingClick,
-            modifier = Modifier.size(barHeight),
-            shape = CircleShape,
-            color = scheme.surfaceContainerLowest.copy(alpha = 0.7f),
+            interactionSource = trailingInteraction,
+            modifier = Modifier
+                .size(barHeight)
+                .cpPressScale(trailingInteraction, pressedScale = 0.94f),
+            shape = trailingShape,
+            color = scheme.surfaceContainerLowest.copy(alpha = 0.72f),
             contentColor = if (trailingActive) scheme.onPrimaryFixed else scheme.primary,
         ) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .padding(frameInset)
-                    .background(
-                        if (trailingActive) scheme.primaryFixed else scheme.onSurface.copy(alpha = 0.07f),
-                        CircleShape,
-                    ),
+                    .background(trailingFill, trailingInnerShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(trailingIcon, contentDescription = trailingContentDescription, modifier = Modifier.size(iconSize))
@@ -967,26 +906,50 @@ private fun CpModeSegmentItem(
     iconSize: Dp = 24.dp,
 ) {
     val scale = iconSize / 24.dp
-    val radius by animateDpAsState(
-        targetValue = (if (active) 16.dp else 8.dp) * scale,
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val latched = rememberPressLatch(pressed, holdMillis = 120L)
+    val pillRadius = ((height - verticalInset * 2) / 2).coerceAtLeast(16.dp * scale)
+    // M3E 连通按钮组形变语义：选中态翻转成全圆胶囊，按压态弹性收紧内角，静止未选中保持 8dp 咬合内角。
+    val innerRadius by animateDpAsState(
+        targetValue = when {
+            latched -> 12.dp * scale
+            active -> pillRadius
+            else -> 8.dp * scale
+        },
         animationSpec = CpMotion.spatialFast(),
         label = "cp-mode-shape",
     )
+    val outerCorner by animateDpAsState(
+        targetValue = when {
+            latched -> (pillRadius * 0.65f).coerceAtLeast(12.dp * scale)
+            else -> pillRadius
+        },
+        animationSpec = CpMotion.spatialFast(),
+        label = "cp-mode-outer-shape",
+    )
     val background by animateColorAsState(
-        targetValue = if (active) activeColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+        targetValue = if (active) activeColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
         animationSpec = CpMotion.effectsFast(),
         label = "cp-mode-color",
     )
-    val shape = RoundedCornerShape(
-        topStart = startRadius ?: radius,
-        bottomStart = startRadius ?: radius,
-        topEnd = endRadius ?: radius,
-        bottomEnd = endRadius ?: radius,
+    val contentInk by animateColorAsState(
+        targetValue = if (active) activeContentColor else MaterialTheme.colorScheme.onSurface,
+        animationSpec = CpMotion.effectsFast(),
+        label = "cp-mode-ink",
     )
-    val interaction = remember { MutableInteractionSource() }
+    val resolvedStart = if (startRadius != null) minOf(startRadius, outerCorner) else innerRadius
+    val resolvedEnd = if (endRadius != null) minOf(endRadius, outerCorner) else innerRadius
+    val shape = cp.player.app.ui.theme.rememberCpCornerShape(
+        topStart = resolvedStart.coerceAtLeast(0.dp),
+        bottomStart = resolvedStart.coerceAtLeast(0.dp),
+        topEnd = resolvedEnd.coerceAtLeast(0.dp),
+        bottomEnd = resolvedEnd.coerceAtLeast(0.dp),
+    )
     Box(
         modifier
             .height(height.coerceAtLeast(48.dp))
+            .cpPressScale(interaction, pressedScale = 0.95f)
             .semantics { stateDescription = description }
             .clickable(
                 interactionSource = interaction,
@@ -998,7 +961,7 @@ private fun CpModeSegmentItem(
         Surface(
             shape = shape,
             color = background,
-            contentColor = if (active) activeContentColor else MaterialTheme.colorScheme.onSurface,
+            contentColor = contentInk,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(vertical = verticalInset)
@@ -1013,22 +976,6 @@ private fun CpModeSegmentItem(
             }
         }
     }
-}
-
-/**
- * 跟随 `HorizontalMultiBrowseCarousel` 实时裁切框宽度排版标题：
- * 当卡片收窄至低于 48dp 时自动渐隐，避免文字被生硬半个字截断。
- */
-fun Modifier.cpCarouselCaption(info: CarouselItemDrawInfo): Modifier = layout { measurable, constraints ->
-    val left = info.maskRect.left.roundToInt().coerceIn(0, constraints.maxWidth)
-    val right = info.maskRect.right.roundToInt().coerceIn(left, constraints.maxWidth)
-    val width = (right - left).coerceAtLeast(1)
-    val child = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-    layout(constraints.maxWidth, child.height) {
-        child.place(left, 0)
-    }
-}.graphicsLayer {
-    alpha = if (info.maskRect.width >= 48.dp.toPx()) 1f else 0f
 }
 
 /**
@@ -1090,21 +1037,7 @@ fun CpTrackMorphArtwork(
     )
 }
 
-/**
- * Sona 风格轻量波浪进度条：3dp 纤细波浪轨道 + 无拇指（整条即拖动区）+ 播放状态自适应振幅
- * （[CpWavePeakAmplitude] ↔ 0f）。
- *
- * 相比 [CpSeekBar]（带悬停胶囊抓手与时间气泡），这条更贴合移动端紧凑播放页，
- * 保留底层 `Slider` 完整手势、秒级触感反馈与无障碍语义。
- *
- * ⚠️ 拇指刻意不画：这个选项开启时，用户要的就是一条干净的波浪 —— 4×18dp 的竖条拇指会
- * 正压在波峰上，把起伏截成一段直线。拖动依然整条可用（Slider 的 track 手势覆盖全宽）。
- *
- * ⚠️ 振幅是**相对容器高度**的比例（库的 `amplitude` 语义：1f = 波峰吃掉整个高度），
- * 所以这里不再让库自己按 10dp 定高，而是显式钉到 [CpWaveBarHeight]（16dp）——
- * 与 [CpWavyProgress] 同一容器 + 同一峰值 ⇒ 两处是同一朵浪（±4.8dp）。0.35 那一档实测
- * 太扁（±2.8dp，跟 3dp 笔画糊成直线），库默认 1f 又会把波峰顶出轨道、盖住拇指。
- */
+/** 移动端波形时间轴，整条轨道均可拖动，保留波峰的完整轮廓。 */
 @Composable
 fun CpWaveSeekBar(
     positionMs: Long,
@@ -1122,13 +1055,10 @@ fun CpWaveSeekBar(
 ) {
     var seeking by remember(trackKey) { mutableStateOf(false) }
     var preview by remember(trackKey) { mutableFloatStateOf(0f) }
-    var lastTickSecond by remember(trackKey) { mutableStateOf(-1L) }
+    var lastTickSecond by remember(trackKey) { mutableLongStateOf(-1L) }
     val held = rememberHeldSeekTarget(positionMs, durationMs, trackKey)
-    val haptics = cp.player.app.ui.feedback.LocalCpHaptics.current
-    val effectivePos = when {
-        held.targetMs >= 0L -> held.targetMs
-        else -> positionMs
-    }
+    val haptics = LocalCpHaptics.current
+    val effectivePos = held.longValue.takeIf { it >= 0L } ?: positionMs
     val fraction = if (durationMs > 0L) (effectivePos.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val state = rememberSliderState()
     state.value = if (seeking) preview else fraction
@@ -1137,7 +1067,7 @@ fun CpWaveSeekBar(
         animationSpec = CpMotion.effects(),
         label = "cp-wave-seek-amp",
     )
-    val strokeWidth = with(LocalDensity.current) { 3.dp.toPx() }
+    val stroke = with(LocalDensity.current) { Stroke(3.dp.toPx(), cap = StrokeCap.Round) }
     val seekEnabled = enabled && durationMs > 0L
     Slider(
         state = state,
@@ -1150,15 +1080,15 @@ fun CpWaveSeekBar(
                 val sec = previewMs / 1000L
                 if (sec != lastTickSecond) {
                     lastTickSecond = sec
-                    haptics.perform(cp.player.app.ui.feedback.CpHaptic.Tick)
+                    haptics.perform(CpHaptic.Tick)
                 }
             }
         },
         onValueChangeFinished = {
             if (seeking && durationMs > 0L) {
                 val target = (preview * durationMs).toLong().coerceIn(0L, durationMs)
-                haptics.perform(cp.player.app.ui.feedback.CpHaptic.Confirm)
-                held.hold(target)
+                haptics.perform(CpHaptic.Confirm)
+                held.longValue = target
                 onSeek(target)
             }
             seeking = false
@@ -1168,31 +1098,28 @@ fun CpWaveSeekBar(
         enabled = seekEnabled,
         modifier = modifier
             .height(36.dp)
-            .then(
-                if (contentDescription.isNotBlank()) {
-                    Modifier.semantics { this.contentDescription = contentDescription }
-                } else {
-                    Modifier
-                },
-            ),
-        // 不画拇指：波浪条本身就是拖动区（Slider 的 track 手势覆盖整条），那根 4×18dp 的
-        // 竖条会正好压在波峰上、把「在呼吸」的起伏截断成一截直线。留空 lambda 仍保留
-        // Slider 的拇指槽位语义（无障碍 range 信息由进度语义提供），只是不再绘制。
+            .semantics {
+                if (contentDescription.isNotBlank()) this.contentDescription = contentDescription
+                stateDescription = formatTimeMs(if (seeking) (preview * durationMs).toLong() else effectivePos)
+            },
         thumb = {},
         track = { slider ->
-            LinearWavyProgressIndicator(
-                progress = { slider.value },
-                modifier = Modifier.fillMaxWidth().height(CpWaveBarHeight).clearAndSetSemantics { },
-                color = if (seekEnabled) color else color.copy(alpha = 0.45f),
-                trackColor = trackColor,
-                stroke = Stroke(strokeWidth, cap = StrokeCap.Round),
-                trackStroke = Stroke(strokeWidth, cap = StrokeCap.Round),
-                gapSize = 5.dp,
-                stopSize = 0.dp,
-                amplitude = { amplitude },
-                wavelength = 32.dp,
-                waveSpeed = if (isPlaying && seekEnabled && !seeking) 8.dp else 0.dp,
-            )
+            // Slider 的进度语义边界随轨道测量。给手势和读屏完整的 48dp，波形仍保持 16dp。
+            Box(Modifier.fillMaxWidth().height(CpSpacing.touchTarget), contentAlignment = Alignment.Center) {
+                LinearWavyProgressIndicator(
+                    progress = { slider.value },
+                    modifier = Modifier.fillMaxWidth().height(CpWaveBarHeight).clearAndSetSemantics { },
+                    color = if (seekEnabled) color else color.copy(alpha = 0.45f),
+                    trackColor = trackColor,
+                    stroke = stroke,
+                    trackStroke = stroke,
+                    gapSize = 5.dp,
+                    stopSize = 0.dp,
+                    amplitude = { amplitude },
+                    wavelength = 32.dp,
+                    waveSpeed = if (isPlaying && seekEnabled && !seeking) 8.dp else 0.dp,
+                )
+            }
         },
     )
 }
