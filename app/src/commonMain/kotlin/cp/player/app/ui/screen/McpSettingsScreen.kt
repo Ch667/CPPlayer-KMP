@@ -34,8 +34,8 @@ internal class McpSettingsScreen : RoutePage {
         val m = McpControls
         CpRouteScaffold(title = "本地 MCP", onBack = { nav.pop() }) { pad ->
             SettingsPage(pad) {
-                SettingsHeroCard(title = "手机 AI 助手", icon = Icons.Filled.Extension,
-                    badgeText = when { m.busy -> "切换中"; m.running -> "已开启"; else -> "已关闭" },
+                SettingsHeroCard(title = "手机 AI 助手 · MCP2", icon = Icons.Filled.Extension,
+                    badgeText = when { m.busy -> "处理中"; m.running -> "已开启"; else -> "已关闭" },
                     subtitle = m.status)
                 SettingsSection("连接与授权") {
                     SettingsSwitchItem(title = "允许本机连接", subtitle = "持令牌的助手可读取当前音源的歌单、歌曲及播放信息；请只连接可信应用。",

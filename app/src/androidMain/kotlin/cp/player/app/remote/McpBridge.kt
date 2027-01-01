@@ -23,10 +23,15 @@ import java.net.ServerSocket
 import java.security.MessageDigest
 import java.security.SecureRandom
 
+private typealias McpEngine = EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>
+
 /** One opt-in session per process. Never advertise on LAN or share the player's API token. */
 object McpBridge {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
+    private var server: McpEngine? = null
+    private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var generation = 0L
+    private var watchdog: Job? = null
     private val gate = Mutex()
     @Volatile private var active: McpSession? = null
     private var expiry: Job? = null
@@ -86,44 +91,124 @@ object McpBridge {
         }
     }
 
-    private fun change(start: Boolean) {
-        UI.busy = true
-        UI.running = false
-        resetSession(false)
-        scope.launch {
-            try {
-                if (start) {
-                    val engine = withContext(Dispatchers.IO) {
-                        ServerSocket().use { it.bind(InetSocketAddress(host, UI.port)) }
-                        embeddedServer(CIO, host = host, port = UI.port) {
-                            routing {
-                                post("/mcp") { serve(call) }
-                                get("/mcp") { call.respond(HttpStatusCode.MethodNotAllowed) }
-                                delete("/mcp") { call.respond(HttpStatusCode.MethodNotAllowed) }
-                            }
-                        }.also { it.start(wait = false) }
-                    }
-                    server = engine
-                    resetSession(true)
-                    UI.running = true
-                    UI.status = "仅本机 · ${UI.endpoint}"
-                } else {
-                    val engine = server
-                    server = null
-                    withContext(Dispatchers.IO) { engine?.stop(100, 1200) }
-                    UI.status = "连接已关闭 · 旧令牌已失效"
-                }
-            } catch (_: Exception) {
-                resetSession(false)
-                UI.status = "本机服务切换失败，请检查端口 ${UI.port} 是否被占用"
-            } finally { UI.busy = false }
+    // Keep this factory OUTSIDE any CoroutineScope receiver. The scoped overload of
+    // embeddedServer would attach CIO's entire lifetime to the startup coroutine.
+    private fun newServer(ticket: Long): McpEngine = embeddedServer(CIO, host = host, port = UI.port) {
+        routing {
+            post("/mcp") { serve(call, ticket) }
+            get("/mcp") { call.respond(HttpStatusCode.MethodNotAllowed) }
+            delete("/mcp") { call.respond(HttpStatusCode.MethodNotAllowed) }
         }
     }
 
-    private suspend fun serve(c: ApplicationCall) {
+    // A real request must reach the auth gate before we claim readiness. No token is sent.
+    private fun checkListener() {
+        java.net.Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, UI.port), 1500)
+            socket.soTimeout = 1800
+            val req = "POST /mcp HTTP/1.1\r\nHost: $host:${UI.port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            socket.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+            val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+            check(reader.readLine()?.split(' ', limit = 3)?.getOrNull(1) == "401")
+        }
+    }
+
+    private fun closeLater(engine: McpEngine?) {
+        if (engine != null) worker.launch { runCatching { engine.stop(0, 1200) } }
+    }
+
+    // Main-thread state machine. A late worker cannot re-enable a timed-out listener.
+    private fun complete(ticket: Long, error: String?) {
+        if (ticket != generation || !UI.busy) return
+        watchdog?.cancel()
+        watchdog = null
+        if (error != null) {
+            generation++
+            val old = server
+            server = null
+            closeLater(old)
+            UI.running = false
+            resetSession(false)
+            UI.status = error
+        }
+        UI.busy = false
+    }
+
+    private fun change(start: Boolean) {
+        val ticket = ++generation
+        UI.busy = true
+        UI.running = false
+        resetSession(false)
+        val previous = server
+        server = null
+        UI.status = if (start) "正在检查本机端口 ${UI.port}" else "正在停止监听，旧令牌已失效"
+        watchdog = scope.launch {
+            delay(if (start) 8000L else 3500L)
+            complete(ticket, "${UI.status} · 超时，请重试")
+        }
+        if (!start) {
+            worker.launch {
+                val stopped = runCatching { previous?.stop(0, 1200) }.isSuccess
+                withContext(Dispatchers.Main.immediate) {
+                    if (ticket == generation) {
+                        UI.status = "连接已关闭 · 旧令牌已失效"
+                        complete(ticket, if (stopped) null else "授权已撤销，监听停止异常，请重启播放器")
+                    }
+                }
+            }
+            return
+        }
+        worker.launch {
+            var candidate: McpEngine? = null
+            var registered = false
+            try {
+                ServerSocket().use { it.bind(InetSocketAddress(host, UI.port)) }
+                if (ticket != generation) return@launch
+                val engine = newServer(ticket)
+                candidate = engine
+                registered = withContext(Dispatchers.Main.immediate) {
+                    if (ticket != generation) false else {
+                        server = engine
+                        UI.status = "正在启动本机 MCP 服务"
+                        true
+                    }
+                }
+                if (!registered) { closeLater(engine); return@launch }
+                engine.start(wait = false)
+                if (ticket != generation) { closeLater(engine); return@launch }
+                val bound = withTimeout(3500L) { engine.engine.resolvedConnectors().first().port }
+                check(bound == UI.port)
+                withContext(Dispatchers.Main.immediate) {
+                    if (ticket == generation) UI.status = "正在验证本机接口响应"
+                }
+                checkListener()
+                withContext(Dispatchers.Main.immediate) {
+                    if (ticket == generation) {
+                        resetSession(true)
+                        UI.running = true
+                        UI.status = "本机自检通过 · ${UI.endpoint}"
+                        complete(ticket, null)
+                    }
+                }
+            } catch (e: Exception) {
+                if (!registered) closeLater(candidate)
+                withContext(Dispatchers.Main.immediate) {
+                    val message = when (e) {
+                        is java.net.BindException -> "端口 ${UI.port} 已被占用，请关闭其他占用程序再试"
+                        is java.net.SocketTimeoutException, is TimeoutCancellationException -> "${UI.status} · 超时，请重试"
+                        else -> "${UI.status} · 失败（${e.javaClass.simpleName}），请重试"
+                    }
+                    complete(ticket, message)
+                }
+            }
+        }
+    }
+
+    private suspend fun serve(c: ApplicationCall, ticket: Long) {
         c.response.header("Cache-Control", "no-store")
         val h = c.request.headers
         val s = active
+        if (ticket != generation) { c.respond(HttpStatusCode.ServiceUnavailable); return }
         if (h.getAll("Host")?.singleOrNull() != "$host:${UI.port}" || h["Origin"] != null) {
             c.respond(HttpStatusCode.Forbidden); return
         }
