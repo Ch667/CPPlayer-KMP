@@ -1,7 +1,7 @@
-name: Garmin Android Release
+name: Garmin MCP Android Release
 on:
   push:
-    branches: [garmin-auto]
+    branches: [garmin-mcp1]
   workflow_dispatch:
 permissions:
   contents: read

@@ -368,6 +368,17 @@ private fun accountEntries(): List<SettingsEntry> = listOf(
  */
 private fun connectivityEntries(): List<SettingsEntry> = listOf(
     SettingsEntry(
+        id = "local_mcp",
+        group = SettingsGroup.CONNECTIVITY,
+        titleOf = { "本地 MCP" },
+        subtitleOf = { "让手机上的 AI 助手整理歌单、编排播放队列" },
+        icon = Icons.Filled.Extension,
+        accent = SettingsAccent.PRIMARY,
+        androidOnly = true,
+        keywords = listOf("AI", "Agent", "MCP", "歌单编辑", "智能助手"),
+        screen = { _ -> McpSettingsScreen() },
+    ),
+    SettingsEntry(
         id = "garmin_remote",
         group = SettingsGroup.CONNECTIVITY,
         titleOf = { "手表遥控" },
