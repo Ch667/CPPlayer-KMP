@@ -80,6 +80,7 @@ class CPPlayerApplication : Application() {
             backend
             AppModel.markInitialized()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                cp.player.app.remote.McpBridge.install(this@CPPlayerApplication)
                 cp.player.app.remote.GarminBridge.install(this@CPPlayerApplication)
             }
             NowPlayingWidgetCoordinator.start()

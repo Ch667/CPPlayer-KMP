@@ -146,6 +146,8 @@ kotlin {
             dependsOn(jvmMain)
             dependencies {
                 implementation(libs.androidx.activity.compose)
+                implementation(libs.ktor.server.core)
+                implementation(libs.ktor.server.cio)
                 implementation("com.garmin.connectiq:ciq-companion-app-sdk:2.4.0")
                 implementation(libs.androidx.core.ktx)
                 implementation(libs.androidx.media.compat)
@@ -163,6 +165,7 @@ kotlin {
                 implementation(libs.shizuku.api)
                 implementation(libs.shizuku.provider)
                 implementation(libs.hidden.api.bypass)
+                compileOnly(project(":hidden-api"))
             }
         }
         getByName("desktopMain") {
