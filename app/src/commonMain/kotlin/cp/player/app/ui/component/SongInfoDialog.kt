@@ -160,6 +160,7 @@ internal fun buildSongInfoRows(
     audioSummary: String? = null,
     lyricsSummary: String? = null,
     onArtistClick: (() -> Unit)? = null,
+    onAlbumClick: (() -> Unit)? = null,
     /** 歌手为空时的兜底文案（歌曲信息面板用它显示「未知歌手」，弹层的抬头已写过歌手就可不传）。 */
     artistFallback: String? = null,
     tail: List<SheetInfoRow> = emptyList(),
@@ -174,7 +175,14 @@ internal fun buildSongInfoRows(
         )
     }
     track?.album?.takeIf { it.isNotBlank() }?.let { album ->
-        add(SheetInfoRow(label = if (isZh) "专辑" else "Album", value = album, icon = Icons.Rounded.Album))
+        add(
+            SheetInfoRow(
+                label = if (isZh) "专辑" else "Album",
+                value = album,
+                icon = Icons.Rounded.Album,
+                onClick = onAlbumClick,
+            ),
+        )
     }
     val artistValue = artistName.ifBlank { artistFallback.orEmpty() }
     if (artistValue.isNotBlank()) {
@@ -267,6 +275,7 @@ fun SongInfoDialog(
     qualityLevel: String = "",
     onSelectQuality: ((String) -> Unit)? = null,
     onArtistClick: (() -> Unit)? = null,
+    onAlbumClick: (() -> Unit)? = null,
 ) {
     val s = cpStrings()
     val isZh = s.player.songInfo == "歌曲信息"
@@ -438,6 +447,7 @@ fun SongInfoDialog(
                                 audioSummary = audioSummary,
                                 lyricsSummary = lyricsSummary,
                                 onArtistClick = onArtistClick,
+                                onAlbumClick = onAlbumClick,
                                 artistFallback = s.home.unknownArtist,
                             ) + listOf(
                                 SheetInfoRow(

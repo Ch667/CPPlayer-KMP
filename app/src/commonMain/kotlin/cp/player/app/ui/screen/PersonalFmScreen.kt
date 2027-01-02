@@ -61,6 +61,7 @@ import cp.player.app.ui.component.SongOptionsSheet
 import cp.player.app.ui.component.StateSurface
 import cp.player.app.ui.component.TopBarAction
 import cp.player.app.ui.component.songShareText
+import cp.player.app.ui.component.toAlbumDetailRouteOrNull
 import cp.player.app.ui.component.uniqueLazyKeys
 import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.app.ui.navigation.RoutePage
@@ -214,6 +215,9 @@ class PersonalFmScreen : RoutePage {
                 onDownload = { AppModel.downloadTrack(track) },
                 isDownloaded = AppModel.isDownloaded(mediaId),
                 onAddToPlaylist = { playlistTrack = track },
+                onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                    { navigator.push(route) }
+                },
                 onShare = { shareText(songShareText(track.copy(id = CPMediaId.parse(mediaId).resourceId))) },
                 onShowInfo = { infoTrack = track },
                 onDislike = {

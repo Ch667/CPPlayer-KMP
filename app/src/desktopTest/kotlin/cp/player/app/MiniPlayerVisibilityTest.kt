@@ -104,4 +104,27 @@ class MiniPlayerVisibilityTest {
             ),
         )
     }
+
+    @Test
+    fun `lyric sync studio root route hides mini player`() {
+        assertFalse(
+            shouldShowGlobalMiniPlayer(
+                startDestination = AppStartDestination.Main,
+                lastItem = AppNavKey.Route(AppRoute.LyricSyncStudio),
+                miniPlayerBlockedByChat = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `lyric sync studio content route hides mini player`() {
+        assertFalse(
+            shouldShowGlobalMiniPlayer(
+                startDestination = AppStartDestination.Main,
+                lastItem = AppNavKey.Route(AppRoute.Main),
+                contentTopRoute = AppRoute.LyricSyncStudio,
+                miniPlayerBlockedByChat = false,
+            ),
+        )
+    }
 }

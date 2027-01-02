@@ -771,6 +771,7 @@ fun App(
                 }
             }
             AppUpdateHost()
+            cp.player.app.ui.component.PairingPromptHost()
             }
         }
         }
@@ -863,12 +864,14 @@ internal fun shouldShowGlobalMiniPlayer(
         route is AppRoute.Chat ||
         route is AppRoute.VideoPlayer ||
         route is AppRoute.Onboarding ||
-        route is AppRoute.AnnualReport
+        route is AppRoute.AnnualReport ||
+        route is AppRoute.LyricSyncStudio
     val hidesOnContentRoute = contentTopRoute is AppRoute.Player ||
         contentTopRoute is AppRoute.Chat ||
         contentTopRoute is AppRoute.VideoPlayer ||
         contentTopRoute is AppRoute.Onboarding ||
-        contentTopRoute is AppRoute.AnnualReport
+        contentTopRoute is AppRoute.AnnualReport ||
+        contentTopRoute is AppRoute.LyricSyncStudio
     return startDestination is AppStartDestination.Main &&
         !playerExpanded &&
         !hidesOnRootRoute &&

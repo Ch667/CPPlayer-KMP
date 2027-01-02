@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
@@ -218,6 +219,7 @@ fun SongOptionsSheet(
     onEditMetadata: (() -> Unit)? = null,
     onShare: () -> Unit = {},
     onPlayMv: (() -> Unit)? = null,
+    onOpenAlbum: (() -> Unit)? = null,
     coverUrl: String? = null,
     onAddToLocalPlaylist: (() -> Unit)? = null,
     onOpenInFileManager: (() -> Unit)? = null,
@@ -251,6 +253,7 @@ fun SongOptionsSheet(
             onEditMetadata = onEditMetadata,
             onShare = onShare,
             onPlayMv = onPlayMv,
+            onOpenAlbum = onOpenAlbum,
             coverUrl = coverUrl,
             onAddToLocalPlaylist = onAddToLocalPlaylist,
             onOpenInFileManager = onOpenInFileManager,
@@ -297,6 +300,7 @@ fun SongOptionsSheet(
             onEditMetadata = actions.onEditMetadata,
             onShare = actions.onShare,
             onPlayMv = actions.onPlayMv,
+            onOpenAlbum = actions.onOpenAlbum,
             coverUrl = track.coverUrl,
             onAddToLocalPlaylist = actions.onAddToLocalPlaylist,
             onOpenInFileManager = actions.onOpenInFileManager,
@@ -328,6 +332,7 @@ internal fun SongOptionsSheetContent(
     onEditMetadata: (() -> Unit)? = null,
     onShare: (() -> Unit)? = {},
     onPlayMv: (() -> Unit)? = null,
+    onOpenAlbum: (() -> Unit)? = null,
     coverUrl: String? = null,
     onAddToLocalPlaylist: (() -> Unit)? = null,
     onOpenInFileManager: (() -> Unit)? = null,
@@ -404,6 +409,9 @@ internal fun SongOptionsSheetContent(
                             onShowInfo = onShowInfo,
                             onOpenFullInfo = {
                                 onShowInfo?.let { feedback.run(s.player.songInfo, it, true) }
+                            },
+                            onAlbumClick = onOpenAlbum?.let { open ->
+                                { feedback.run(s.contextMenu.viewAlbum, open, true) }
                             },
                             onEditMetadata = onEditMetadata?.let { edit ->
                                 { feedback.run(s.contextMenu.editSongInfo, edit, true) }
@@ -517,6 +525,16 @@ internal fun SongOptionsSheetContent(
                                             icon = Icons.Filled.SmartDisplay,
                                             showChevron = true,
                                             onClick = { feedback.run(s.contextMenu.playMv, { onPlayMv() }, true) },
+                                        )
+                                    )
+                                }
+                                if (onOpenAlbum != null) {
+                                    add(
+                                        SheetAction(
+                                            label = s.contextMenu.viewAlbum,
+                                            icon = Icons.Filled.Album,
+                                            showChevron = true,
+                                            onClick = { feedback.run(s.contextMenu.viewAlbum, { onOpenAlbum() }, true) },
                                         )
                                     )
                                 }
@@ -660,6 +678,7 @@ private fun SongSheetInfoPage(
     artistName: String,
     onShowInfo: (() -> Unit)?,
     onOpenFullInfo: () -> Unit,
+    onAlbumClick: (() -> Unit)? = null,
     onEditMetadata: (() -> Unit)? = null,
 ) {
     val s = cpStrings()
@@ -693,6 +712,7 @@ private fun SongSheetInfoPage(
             track = trackInfo,
             artistName = artistName,
             sourceLine = sourceLine,
+            onAlbumClick = onAlbumClick,
             tail = tail,
         ),
     )

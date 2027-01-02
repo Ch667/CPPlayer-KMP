@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Close
@@ -58,6 +59,7 @@ import cp.player.app.ui.theme.cpNestedSurface
 import cp.player.app.ui.util.UiEvents
 import cp.player.core.media.LocalMediaItem
 import cp.player.core.media.MediaType
+import cp.player.core.music.AlbumSummary
 import cp.player.core.music.CPMediaId
 import cp.player.core.music.TrackSummary
 import cp.player.core.playback.QueueItem
@@ -87,6 +89,8 @@ data class SongMenuActions(
     val onAddToLocalPlaylist: (() -> Unit)? = null,
     /** 在文件管理器中定位并打开 */
     val onOpenInFileManager: (() -> Unit)? = null,
+    /** 跳转到歌曲所属专辑详情页。 */
+    val onOpenAlbum: (() -> Unit)? = null,
     val onShare: (() -> Unit)? = null,
     val onShowInfo: (() -> Unit)? = null,
     /** 编辑歌曲信息 / 搜索网络一键替换 / 外部编辑器 Lyrico。 */
@@ -102,6 +106,26 @@ data class SongMenuActions(
     val deleteLabel: String? = null,
     val onDislike: (() -> Unit)? = null,
 )
+
+/**
+ * 若 [TrackSummary] 携带了音源侧专辑 ID，则构造跳往专辑详情页的 [AppRoute.AlbumDetail]。
+ */
+fun TrackSummary.toAlbumDetailRouteOrNull(): AppRoute.AlbumDetail? {
+    val rawAlbumId = albumResourceId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val numericId = rawAlbumId.toLongOrNull() ?: 0L
+    val firstArtist = artists.firstOrNull()
+    val fallback = AlbumSummary(
+        id = numericId,
+        name = album?.takeIf { it.isNotBlank() }.orEmpty(),
+        coverUrl = coverUrl,
+        artistName = artist.takeIf { it.isNotBlank() },
+        trackCount = 0,
+        artistId = firstArtist?.id?.takeIf { it > 0L },
+        resourceId = rawAlbumId,
+        artistResourceId = firstArtist?.resourceId?.takeIf { it.isNotBlank() },
+    )
+    return AppRoute.AlbumDetail(albumId = numericId, fallback = fallback)
+}
 
 /**
  * 把播放队列项 [QueueItem] 统一映射为 [TrackSummary]。
@@ -120,6 +144,7 @@ fun QueueItem.toTrackSummary(preserveMediaId: Boolean = false): TrackSummary {
         coverUrl = coverUrl,
         durationMs = durationMs,
         originalMediaId = cloudOriginal,
+        albumResourceId = albumResourceId,
     )
 }
 
@@ -165,6 +190,7 @@ fun rememberTrackMenuActions(
     onAddToQueue: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
+    onOpenAlbum: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onRemoveFromLibrary: (() -> Unit)? = null,
@@ -178,7 +204,8 @@ fun rememberTrackMenuActions(
             onPlay = onPlay, onAddToPlaylist = onAddToPlaylist, onShowInfo = onShowInfo,
             onEditMetadata = onEditMetadata, onToggleFavorite = onToggleFavorite,
             favoriteLabel = favoriteLabel, onAddToQueue = onAddToQueue, onPlayNext = onPlayNext,
-            onDownload = onDownload, onShare = onShare, onRemoveFromPlaylist = onRemoveFromPlaylist,
+            onDownload = onDownload, onOpenAlbum = onOpenAlbum, onShare = onShare,
+            onRemoveFromPlaylist = onRemoveFromPlaylist,
             onRemoveFromLibrary = onRemoveFromLibrary, onDelete = onDelete, deleteLabel = deleteLabel,
             onDislike = onDislike,
         )
@@ -232,6 +259,9 @@ fun rememberTrackMenuActions(
             null
         },
         onAddToPlaylist = onAddToPlaylist,
+        onOpenAlbum = onOpenAlbum ?: track.toAlbumDetailRouteOrNull()?.let { route ->
+            { navigator.push(route) }
+        },
         onShare = onShare ?: { shareText(songShareText(track)) },
         onShowInfo = onShowInfo,
         onEditMetadata = onEditMetadata,
@@ -312,7 +342,7 @@ fun songContextMenuItems(actions: SongMenuActions): List<CpContextMenuItem> {
         }
         // —— 分享 / 定位 / 信息组 ——
         if (size > 0 && (actions.onShare != null || actions.onOpenInFileManager != null ||
-                actions.onShowInfo != null || actions.onEditMetadata != null)
+                actions.onOpenAlbum != null || actions.onShowInfo != null || actions.onEditMetadata != null)
         ) {
             add(CpContextMenuSeparator)
         }
@@ -321,6 +351,9 @@ fun songContextMenuItems(actions: SongMenuActions): List<CpContextMenuItem> {
         }
         actions.onOpenInFileManager?.let {
             add(CpContextMenuItem(s.contextMenu.openInFileManager, Icons.Filled.FolderOpen, it))
+        }
+        actions.onOpenAlbum?.let {
+            add(CpContextMenuItem(s.contextMenu.viewAlbum, Icons.Filled.Album, it))
         }
         actions.onShowInfo?.let {
             add(CpContextMenuItem(s.player.songInfo, Icons.Filled.Info, it))

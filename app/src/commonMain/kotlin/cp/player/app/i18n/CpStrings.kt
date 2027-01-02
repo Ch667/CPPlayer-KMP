@@ -1480,6 +1480,58 @@ interface ExternalAccessStrings {
     val allowMcpNote: String
     val apiSwitchNote: String
 
+    // ---- 快速配对与设备授权（蓝牙式弹窗 + WiFi 发现） ----
+    val sectionPairing: String
+    val allowQuickPairing: String
+    val allowQuickPairingNote: String
+    val allowLanDiscovery: String
+    val allowLanDiscoveryNote: String
+    val lanDiscoveryNeedLanNote: String
+    val generatePairPin: String
+    val refreshPairPin: String
+    val clearPairPin: String
+    val pairPinTitle: String
+    val pairPinHint: String
+    val pairShowQr: String
+    val pairHideQr: String
+    val pairQrHint: String
+    val pairCopyLink: String
+    val pairLinkCopied: String
+    val sectionPairedDevices: String
+    val pairedEmptyNote: String
+    val pairRevoke: String
+    val pairRevokeAll: String
+    val pairRevoked: String
+    val pairScopeCatalog: String
+    val pairScopeLibrary: String
+    val pairScopePlayback: String
+    val pairScopeControl: String
+    val pairScopeStream: String
+    val pairScopeMcp: String
+    val pairSourceLocal: String
+    fun pairSourceLan(address: String): String
+    val pairTypeGame: String
+    val pairTypeOverlay: String
+    val pairTypeAi: String
+    val pairTypeDesktop: String
+    val pairTypeMobile: String
+    val pairTypeWeb: String
+    val pairTypeApp: String
+    val pairDialogTitle: String
+    fun pairDialogSubtitle(name: String): String
+    val pairDialogCodeLabel: String
+    val pairDialogCodeHint: String
+    val pairDialogScopesLabel: String
+    val pairDialogAllowTrust: String
+    val pairDialogAllowOnce: String
+    val pairDialogDeny: String
+    fun pairDialogExpiresIn(seconds: Int): String
+    val pairDialogAudioWarning: String
+    val pairStatusPersistent: String
+    val pairStatusSession: String
+    val pairManagePermissions: String
+    val pairHidePermissions: String
+
     // ---- MCP 外部 AI 助手 ----
     val sectionMcp: String
     val mcpEndpointLabel: String

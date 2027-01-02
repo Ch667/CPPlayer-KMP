@@ -119,8 +119,10 @@ internal class AssistantMcpRemoteTool(
         },
     )
     override val category: ToolCategory = ToolCategory.MCP
+    private val isReadOnlyTool: Boolean =
+        def.readOnlyHint || def.name.trim().lowercase() in McpPresets.KNOWN_READ_ONLY_WEB_TOOLS
     override val riskLevel: ToolRiskLevel =
-        if (server.trustReadOnlyHint && def.readOnlyHint) ToolRiskLevel.READ else ToolRiskLevel.MUTATION
+        if (server.trustReadOnlyHint && isReadOnlyTool) ToolRiskLevel.READ else ToolRiskLevel.MUTATION
     override val displayLabel: String = "${server.name} · ${def.name}"
 
     override fun describeApproval(args: JsonObject): String =

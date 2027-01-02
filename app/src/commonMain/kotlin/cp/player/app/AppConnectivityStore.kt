@@ -86,6 +86,55 @@ internal class AppConnectivityStore(
         updateLocalServer(current.copy(exposeMcp = enabled, accessToken = ensureTokenIfNeeded(enabled, current)))
     }
 
+    fun setAllowQuickPairing(enabled: Boolean) {
+        val current = _localServerConfig.value
+        updateLocalServer(current.copy(allowQuickPairing = enabled))
+    }
+
+    fun setAllowLanDiscovery(enabled: Boolean) {
+        val current = _localServerConfig.value
+        updateLocalServer(current.copy(allowLanDiscovery = enabled))
+    }
+
+    // ---- 快速配对与已授权设备 ----
+
+    val pendingPairingRequests: StateFlow<List<cp.player.core.integration.PendingPairingRequest>>
+        get() = backend.integrationPairing.pendingRequests
+
+    val pairedClients: StateFlow<List<cp.player.core.integration.PairedClient>>
+        get() = backend.integrationPairing.pairedClients
+
+    val manualPairingPin: StateFlow<cp.player.core.integration.ManualPairingPin?>
+        get() = backend.integrationPairing.manualPin
+
+    fun approvePairingRequest(
+        requestId: String,
+        grantedScopes: Collection<String>? = null,
+        persistent: Boolean? = null,
+    ) = backend.integrationPairing.approve(requestId, grantedScopes, persistent)
+
+    fun denyPairingRequest(requestId: String) =
+        backend.integrationPairing.deny(requestId)
+
+    fun generateManualPairingPin(
+        defaultScopes: List<String> = cp.player.core.integration.IntegrationScopes.DEFAULT_GAME,
+    ): cp.player.core.integration.ManualPairingPin =
+        backend.integrationPairing.generateManualPin(defaultScopes = defaultScopes)
+
+    fun clearManualPairingPin() = backend.integrationPairing.clearManualPin()
+
+    fun updatePairedClientScopes(clientId: String, scopes: Collection<String>) =
+        backend.integrationPairing.updateClientScopes(clientId, scopes)
+
+    fun revokePairedClient(clientId: String) =
+        backend.integrationPairing.revokeClient(clientId)
+
+    fun revokeAllPairedClients() =
+        backend.integrationPairing.revokeAll()
+
+    fun buildPairingUri(host: String, port: Int, pin: cp.player.core.integration.ManualPairingPin?): String =
+        backend.integrationPairing.buildPairingUri(host, port, pin)
+
     fun regenerateLocalServerToken(): String {
         val token = LocalServerConfigStore.regenerateToken(settings)
         updateLocalServer(_localServerConfig.value.copy(accessToken = token))

@@ -20,6 +20,47 @@
 | `GET /api/v1/events` | GET | 播放状态 SSE | 数据面 |
 | `GET /stream` | GET | 媒体面字节直通 | 媒体面（默认开） |
 | `POST /mcp` | POST | 无状态 Streamable HTTP MCP 端点 | MCP（默认关） |
+| `GET /api/v1/pair/info` | GET | 发现与配对能力探测（不含任何令牌） | — |
+| `POST /api/v1/pair/request` | POST | 发起蓝牙式弹窗配对请求 | 快速配对（默认关） |
+| `GET /api/v1/pair/status/{requestId}` | GET | 轮询配对状态与领取设备令牌 | `pollToken` |
+| `POST /api/v1/pair/by-code` | POST | 通过设置页 6 位一次性配对码直接配对 | 快速配对 |
+| `POST /api/v1/pair/revoke` | POST | 设备自撤销令牌 | 设备令牌 |
+| `GET /api/v1/me/playlists` | GET | 当前账号歌单列表（分页） | `library` |
+| `GET /api/v1/playlists/{mediaId}/tracks` | GET | 歌单曲目列表（分页） | `library` / `catalog` |
+| `GET /api/v1/albums/{mediaId}` | GET | 专辑详情与曲目 | `catalog` |
+| `GET /api/v1/library/recent` | GET | 最近播放 | `library` |
+| `GET /api/v1/library/daily` | GET | 每日推荐 | `library` / `catalog` |
+| `GET /api/v1/lyrics/{mediaId}` | GET | 任意曲目歌词（TTML / LRC） | `playback` / `catalog` |
+| `GET /api/v1/playback/queue` | GET | 当前播放队列内容 | `playback` |
+| `POST /api/v1/playback/seek` | POST | 跳转进度 | `control` |
+| `POST /api/v1/playback/volume` | POST | 调整音量（`0.0..1.0`） | `control` |
+| `POST /api/v1/playback/mode` | POST | 设置循环/随机模式 | `control` |
+| `POST /api/v1/playback/index` | POST | 切到队列指定下标 | `control` |
+| `GET /api/v1/stream/info/{mediaId}` | GET | 音频流格式与后处理元数据 | `stream` |
+| `HEAD /stream` | HEAD | 探测音频流 `Content-Length` / `Accept-Ranges` / 格式头 | `stream` |
+
+## 1.1 蓝牙式快速配对与 WiFi 自动发现（面向游戏 / 第三方应用）
+
+零依赖便携接入 SDK 见 [sdk/README.md](../../sdk/README.md)（提供 JS/TS、Python、C# 单文件版本）。
+
+除原有的主访问令牌模式外，CPPlayer 支持类似蓝牙配对的零抄写接入流程：
+
+1. **自动发现（WiFi / 局域网）**：开启「允许 WiFi / 局域网自动发现」（`local_server_allow_lan_discovery`）并绑定局域网后，CPPlayer 每 3 秒向 `239.255.72.81:38087` 与 `255.255.255.255:38087` 发送不含任何秘密的通告包，并对 UDP 探针 `CPPLAYER_DISCOVER` 毫秒级单播回复。
+2. **发起配对**：游戏调用 `POST /api/v1/pair/request`（无需预先配置令牌）：
+   ```json
+   {
+     "clientName": "Racing Game Radio",
+     "clientType": "game",
+     "scopes": ["catalog", "library", "playback", "control", "stream"]
+   }
+   ```
+   CPPlayer 返回 `202 Accepted`（含 `requestId`、6 位 `pairCode`、`pollToken`），并在应用内立即弹出蓝牙式确认框展示来源（本机 / 局域网 IP）、6 位数字配对码与可勾选的权限项。
+3. **轮询领取设备令牌**：游戏轮询 `GET /api/v1/pair/status/{requestId}?pollToken=<pollToken>`。用户点击「允许并信任」或「仅本次」后返回独立设备令牌 `cpp_...`（持久化仅保存 SHA-256 摘要，可随时在设置页热改权限或一键撤销）。
+4. **音频流分发与后处理**：
+   - `GET`/`HEAD /stream?mediaId=...&quality=lossless` 同时支持 `Authorization: Bearer <token>` 与 `?token=<token>`，同时兼容远程 HTTP 流与本地音频文件的完整 `Range`（`206 Partial Content`）。
+   - 响应头附带 `Access-Control-Allow-Origin: *`、`Access-Control-Expose-Headers` 与 `X-CPPlayer-Media-Id` / `X-CPPlayer-Codec` / `X-CPPlayer-Duration-Ms` / `X-CPPlayer-Quality` / `X-CPPlayer-Audio-Process`，支持 Web Audio API、Unity、Unreal、Godot、FMOD 等直接做 FFT / EQ / 混音后处理。
+   - DRM 加密音频流仍拒绝分发（`403`）。
+5. **一次性配对码 / 二维码**：设置页可主动生成 5 分钟有效的一次性 6 位配对码与 `cpplayer://pair?host=...&port=...&code=...` 二维码，供游戏调用 `POST /api/v1/pair/by-code` 一步完成配对。
 
 ## 2. 先读：契约边界
 

@@ -30,7 +30,10 @@ class McpClientPool(
 
     fun getOrCreateClient(server: McpServerConfig): McpHttpClient? {
         if (!server.isConfigured() || server.transport != McpTransportType.STREAMABLE_HTTP) return null
-        val fingerprint = "${server.serverUrl.trim()}|${server.authToken.trim()}"
+        val headerSig = server.customHeaders.entries
+            .sortedBy { it.key.lowercase() }
+            .joinToString("&") { "${it.key.trim()}=${it.value.trim()}" }
+        val fingerprint = "${server.serverUrl.trim()}|${server.authToken.trim()}|$headerSig"
         return platformSynchronized(lock) {
             val existing = clients[server.id]
             if (existing != null && existing.first == fingerprint) {
@@ -39,6 +42,7 @@ class McpClientPool(
                 McpHttpClient(
                     serverUrl = server.serverUrl.trim(),
                     authToken = server.authToken.trim(),
+                    customHeaders = server.customHeaders,
                     httpClient = httpClientProvider(),
                 ).also { clients[server.id] = fingerprint to it }
             }

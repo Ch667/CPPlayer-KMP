@@ -660,8 +660,15 @@ internal class McpRemoteTool(
     private val client: McpHttpClient,
     private val def: McpToolDefinition,
     prefix: String = "mcp_",
+    overrideName: String? = null,
+    serverLabel: String? = null,
 ) : AgentTool {
-    override val spec: AiToolSpec = def.toAiToolSpec(prefix)
+    override val spec: AiToolSpec = def.toAiToolSpec(prefix).let { base ->
+        base.copy(
+            name = overrideName?.takeIf { it.isNotBlank() } ?: base.name,
+            description = if (!serverLabel.isNullOrBlank()) "[$serverLabel] ${base.description}" else base.description,
+        )
+    }
 
     override suspend fun execute(args: JsonObject): String {
         val result = client.callTool(def.name, args).getOrElse { err ->
@@ -669,7 +676,7 @@ internal class McpRemoteTool(
                 put("error", err.message ?: "MCP 工具调用失败")
             }.toString()
         }
-        val text = result.content.take(3_500)
+        val text = result.content.take(4_500)
         return if (result.isError) {
             buildJsonObject { put("error", text) }.toString()
         } else {

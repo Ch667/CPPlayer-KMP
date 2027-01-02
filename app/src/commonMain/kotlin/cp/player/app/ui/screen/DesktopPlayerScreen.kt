@@ -79,6 +79,7 @@ import cp.player.app.ui.component.cpPressScale
 import cp.player.app.ui.component.rememberActiveProviderSupports
 import cp.player.app.ui.component.rememberPlayerModeBarSegments
 import cp.player.app.ui.component.rememberPlayerMoreSheetState
+import cp.player.app.ui.component.toAlbumDetailRouteOrNull
 import cp.player.app.ui.component.rememberPlayerPanels
 import cp.player.app.ui.component.rememberResolvedCoverShapeIndex
 import cp.player.app.ui.navigation.LocalAppNavigator
@@ -331,6 +332,11 @@ internal fun DesktopPlayerLayout(
     val onOpenMv: (Long) -> Unit = remember(navigator, track.id) {
         { mvId -> navigator.push(AppRoute.VideoPlayer(AppModel.toMvMediaId(mvId, trackId = track.id))) }
     }
+    val onOpenAlbum: (() -> Unit)? = remember(navigator, track.albumResourceId, track.album, track.coverUrl) {
+        track.toAlbumDetailRouteOrNull()?.let { route ->
+            { navigator.push(route) }
+        }
+    }
     val moreSheets = rememberPlayerMoreSheetState()
     var playerSheet by rememberPlayerPanels().sheet
     var isZenMode by remember { mutableStateOf(false) }
@@ -443,6 +449,7 @@ internal fun DesktopPlayerLayout(
             onOpenSheet = { playerSheet = it },
             onChangeLyricsSource = onChangeLyricsSource,
             onOpenMv = onOpenMv,
+            onOpenAlbum = onOpenAlbum,
             onBack = onBack,
         )
 
@@ -554,6 +561,11 @@ internal fun DesktopPlayerLayout(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = scheme.onSurfaceVariant,
                                                     maxLines = 1,
+                                                    modifier = if (onOpenAlbum != null) {
+                                                        Modifier.clickable(onClick = onOpenAlbum)
+                                                    } else {
+                                                        Modifier
+                                                    },
                                                 )
                                             }
                                         }

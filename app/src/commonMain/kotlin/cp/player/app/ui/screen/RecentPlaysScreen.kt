@@ -76,6 +76,7 @@ import cp.player.app.ui.component.TopBarAction
 import cp.player.app.ui.component.CpSpacing
 import cp.player.app.ui.component.LocalIsExpanded
 import cp.player.app.ui.component.songShareText
+import cp.player.app.ui.component.toAlbumDetailRouteOrNull
 import cp.player.app.ui.component.uniqueLazyKeys
 import cp.player.app.ui.theme.cpCardSurface
 import cp.player.core.music.TrackSummary
@@ -525,6 +526,9 @@ class RecentPlaysScreen(private val embedded: Boolean = false) : RoutePage {
                                         onOpenInFileManager = if (localPath != null) {
                                             { cp.player.app.ui.util.revealInFileManager(localPath, s.downloads) }
                                         } else null,
+                                        onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                                            { navigator.push(route) }
+                                        },
                                         onShare = if (cloudId != null) {
                                             { shareText(songShareText(track)) }
                                         } else null,
@@ -610,6 +614,7 @@ fun RecentPlaysOptionsHost(
 ) {
     if (track == null) return
     val s = cpStrings()
+    val navigator = LocalAppNavigator.current
     val scope = rememberCoroutineScope()
     val activeProvider by AppModel.activeProviderFlow.collectAsState()
     val provider = activeProvider?.id ?: AppModel.activeProviderId()
@@ -692,6 +697,9 @@ fun RecentPlaysOptionsHost(
             }
         },
         onShowInfo = { onShowInfo(track) },
+        onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+            { navigator.push(route) }
+        },
         onShare = {
             if (cloudId != null) {
                 shareText(songShareText(track))

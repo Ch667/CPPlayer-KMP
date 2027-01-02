@@ -36,13 +36,14 @@ sealed interface AppNavKey : NavKey {
         override val routeKeyName: String
             get() = when (route) {
                 is AppRoute.SettingsEntry -> "SettingsEntry:${route.entryId}"
+                is AppRoute.AiSettingsSubPage -> "AiSettingsSubPage:${route.section.name}"
                 else -> route::class.simpleName ?: "Route"
             }
 
         override val contentKey: String
             get() = when (route) {
                 is AppRoute.PlaylistDetail -> "route:PlaylistDetail:${route.playlist.resourceId}:$embedded:$visitId"
-                is AppRoute.AlbumDetail -> "route:AlbumDetail:${route.albumId}:$visitId"
+                is AppRoute.AlbumDetail -> "route:AlbumDetail:${route.fallback?.resourceId?.takeIf { it.isNotBlank() } ?: route.albumId}:$visitId"
                 is AppRoute.UserProfile -> "route:UserProfile:${route.resourceId}:$visitId"
                 is AppRoute.LocalLibrary -> "route:LocalLibrary:${route.initialTab}:$embedded:$visitId"
                 else -> "route:$routeKeyName:$embedded:$visitId"

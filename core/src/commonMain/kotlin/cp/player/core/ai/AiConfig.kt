@@ -207,6 +207,14 @@ enum class McpServerScope(val label: String) {
     BOTH("助手与搜索"),
 }
 
+/** MCP Server 预设类型（用于一键接入与自动维护鉴权头）。 */
+@Serializable
+enum class McpServerPreset {
+    CUSTOM,
+    TAVILY,
+    EXA,
+}
+
 /** 单个外部 MCP Server 配置（支持多服务并存，默认懒加载零底座税）。 */
 @Serializable
 data class McpServerConfig(
@@ -217,12 +225,15 @@ data class McpServerConfig(
     val transport: McpTransportType = McpTransportType.STREAMABLE_HTTP,
     val serverUrl: String = "",
     val authToken: String = "",
+    /** 可选自定义 HTTP 请求头（如 Tavily Keyless 模式 `X-Tavily-Access-Mode: keyless`） */
+    val customHeaders: Map<String, String> = emptyMap(),
     val command: String = "",
     val args: List<String> = emptyList(),
     val scope: McpServerScope = McpServerScope.BOTH,
     /** 是否信任工具声明的 `annotations.readOnlyHint = true`（关闭时远端工具一律按 MUTATION 审批） */
     val trustReadOnlyHint: Boolean = true,
     val description: String = "",
+    val preset: McpServerPreset = McpServerPreset.CUSTOM,
 ) {
     fun effectiveAlias(): String {
         val raw = alias.trim().ifBlank { name.trim() }.ifBlank { id }
@@ -235,6 +246,84 @@ data class McpServerConfig(
             enabled && (url.startsWith("http://") || url.startsWith("https://"))
         }
         McpTransportType.STDIO -> enabled && command.trim().isNotEmpty()
+    }
+}
+
+/** 内置主流联网搜索 MCP Server 预设构造器（官方 Streamable HTTP 端点）。 */
+object McpPresets {
+    const val TAVILY_URL = "https://mcp.tavily.com/mcp/"
+    const val TAVILY_KEYLESS_HEADER = "X-Tavily-Access-Mode"
+    const val TAVILY_KEYLESS_VALUE = "keyless"
+    const val EXA_URL = "https://mcp.exa.ai/mcp"
+
+    /** Tavily MCP 已知只读工具名（用于官方端点未返回 `annotations.readOnlyHint` 时的安全回退）。 */
+    val KNOWN_READ_ONLY_WEB_TOOLS: Set<String> = setOf(
+        "tavily_search",
+        "tavily_extract",
+        "tavily-search",
+        "tavily-extract",
+        "web_search_exa",
+        "web_fetch_exa",
+        "web_search_advanced_exa",
+        "get_code_context_exa",
+    )
+
+    fun tavily(
+        apiKey: String = "",
+        id: String = "mcp_preset_tavily",
+        enabled: Boolean = true,
+        scope: McpServerScope = McpServerScope.BOTH,
+        serverUrl: String = TAVILY_URL,
+        extraHeaders: Map<String, String> = emptyMap(),
+        trustReadOnlyHint: Boolean = true,
+    ): McpServerConfig {
+        val cleanKey = apiKey.trim()
+        val headers = LinkedHashMap<String, String>(extraHeaders)
+        if (cleanKey.isBlank()) {
+            headers[TAVILY_KEYLESS_HEADER] = TAVILY_KEYLESS_VALUE
+        } else {
+            headers.remove(TAVILY_KEYLESS_HEADER)
+        }
+        return McpServerConfig(
+            id = id,
+            name = "Tavily Search",
+            alias = "tavily",
+            enabled = enabled,
+            transport = McpTransportType.STREAMABLE_HTTP,
+            serverUrl = serverUrl.trim().ifBlank { TAVILY_URL },
+            authToken = cleanKey,
+            customHeaders = headers,
+            scope = scope,
+            trustReadOnlyHint = trustReadOnlyHint,
+            description = "实时网页搜索、正文提取与网页研究（留空 Key 自动使用 Keyless 免费模式）",
+            preset = McpServerPreset.TAVILY,
+        )
+    }
+
+    fun exa(
+        apiKey: String = "",
+        id: String = "mcp_preset_exa",
+        enabled: Boolean = true,
+        scope: McpServerScope = McpServerScope.BOTH,
+        serverUrl: String = EXA_URL,
+        extraHeaders: Map<String, String> = emptyMap(),
+        trustReadOnlyHint: Boolean = true,
+    ): McpServerConfig {
+        val cleanKey = apiKey.trim()
+        return McpServerConfig(
+            id = id,
+            name = "Exa Search",
+            alias = "exa",
+            enabled = enabled,
+            transport = McpTransportType.STREAMABLE_HTTP,
+            serverUrl = serverUrl.trim().ifBlank { EXA_URL },
+            authToken = cleanKey,
+            customHeaders = extraHeaders.toMap(),
+            scope = scope,
+            trustReadOnlyHint = trustReadOnlyHint,
+            description = "语义网页搜索与全文抓取（留空 Key 可按免费速率直接调用）",
+            preset = McpServerPreset.EXA,
+        )
     }
 }
 
@@ -337,6 +426,8 @@ data class AiConfig(
     val aiAssistantMaxSteps: Int = 12,
     /** AI 助手工具权限策略（"ASK_MUTATIONS" / "ASK_DESTRUCTIVE_ONLY"） */
     val aiAssistantPermissionPolicy: String = "ASK_MUTATIONS",
+    /** 是否允许模型通过外部 MCP（如 Tavily / Exa）联网检索网页与实时资讯 */
+    val aiWebAccessEnabled: Boolean = true,
     /** 外部 MCP Server 的可选 Bearer 访问令牌 */
     val aiSearchMcpAuthToken: String = "",
     /** 多 MCP Server 配置列表（为空时自动兼容旧的 `aiSearchMcp*` 单服务配置） */
@@ -433,13 +524,18 @@ data class AiConfig(
 
     /** 外部 MCP Server 是否已配置到可发起连接的状态 */
     fun hasAiSearchMcpConfig(): Boolean {
+        if (!aiWebAccessEnabled) return false
         val url = aiSearchMcpServerUrl.trim()
         return (aiSearchMcpEnabled && (url.startsWith("http://") || url.startsWith("https://"))) ||
-            effectiveMcpServers(McpServerScope.AI_SEARCH).isNotEmpty()
+            effectiveMcpServers(McpServerScope.AI_SEARCH, respectWebAccess = true).isNotEmpty()
     }
 
     /** 获取合并并去重后的有效 MCP Server 列表（兼容旧 `aiSearchMcp*` 单地址字段）。 */
-    fun effectiveMcpServers(scope: McpServerScope? = null): List<McpServerConfig> {
+    fun effectiveMcpServers(
+        scope: McpServerScope? = null,
+        respectWebAccess: Boolean = false,
+    ): List<McpServerConfig> {
+        if (respectWebAccess && !aiWebAccessEnabled) return emptyList()
         val list = ArrayList<McpServerConfig>()
         list.addAll(mcpServers.filter { it.enabled })
         val legacyUrl = aiSearchMcpServerUrl.trim()

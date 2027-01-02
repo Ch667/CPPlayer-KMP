@@ -34,8 +34,8 @@ import kotlin.test.assertTrue
 /**
  * AI 设置页（分类总览）版式探针。
  *
- * 验证重构后的 RikkaHub 风格分类总览页在手机（390dp 深色）与桌面（1100dp 浅色）下
- * 遵循共享 `SettingsPage` / `SettingsSection` / `SettingsClickItem` 规范。
+ * 验证总览页在手机（390dp 深色）与桌面（1100dp 浅色）下遵循共享 `SettingsPage` /
+ * `SettingsHeroCard` / `SettingsSection` / `SettingsClickItem` 规范，各子页以独立路由 push 打开。
  */
 class AiSettingsVisualTest {
 
@@ -100,7 +100,7 @@ class AiSettingsVisualTest {
             SettingsSection("模型与连接") {
                 SettingsClickItem(
                     title = s.ai.sectionConnection,
-                    subtitle = "${s.ai.providerName(AiProviderType.CLAUDE)} · 已配置 Key (sk-****abcd) · ${s.ai.apiFormatName(AiApiFormat.ANTHROPIC)}",
+                    subtitle = "${s.ai.providerName(AiProviderType.CLAUDE)} · 已配置 Key · ${s.ai.apiFormatName(AiApiFormat.ANTHROPIC)}",
                     icon = Icons.Rounded.Link,
                     showChevron = true,
                     subtitleMaxLines = 2,
@@ -133,7 +133,7 @@ class AiSettingsVisualTest {
                 )
                 SettingsClickItem(
                     title = "扩展与工具",
-                    subtitle = "MCP 1 个 · 技能 2 个 · 工作区 1 个",
+                    subtitle = "联网:开 · MCP 1 个 · 技能 2 个 · 工作区 1 个",
                     icon = Icons.Rounded.Extension,
                     showChevron = true,
                     subtitleMaxLines = 2,

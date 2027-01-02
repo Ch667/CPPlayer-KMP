@@ -105,7 +105,7 @@ import kotlinx.coroutines.launch
  */
 class MusicBackend private constructor(
     internal val context: PlatformContext,
-    private val settings: SettingsStorage,
+    internal val settings: SettingsStorage,
     private val providerManager: ProviderManager,
     private val moduleManager: ModuleManager,
     internal val applicationVersionName: String?,
@@ -633,6 +633,23 @@ class MusicBackend private constructor(
         createIntegrationDescriptorWriter()
     }
 
+    /** 蓝牙式快速配对与设备授权管理器（持久化仅存 SHA-256 令牌摘要）。 */
+    val integrationPairing: cp.player.core.integration.IntegrationPairingManager by lazy {
+        cp.player.core.integration.IntegrationPairingManager(
+            store = cp.player.core.integration.PairedClientStore(settings),
+            serverName = { cp.player.core.sync.defaultDeviceName() },
+            platformLabel = { cp.player.core.sync.currentPlatformLabel() },
+            baseUrlProvider = {
+                activeOutputConfig.baseUrl(
+                    cp.player.core.control.resolveAdvertisedHost(activeOutputConfig.bindAddress),
+                )
+            },
+        )
+    }
+
+    /** WiFi / 局域网开放服务自动发现广播与探针应答器。 */
+    internal var integrationDiscovery: cp.player.core.integration.IntegrationDiscoveryBroadcaster? = null
+
     /** 最近一次应用的输出配置（推送客户端按需读取）。 */
     @Volatile
     internal var activeOutputConfig: LocalServerConfig = LocalServerConfig()
@@ -809,6 +826,8 @@ class MusicBackend private constructor(
         runCatching { localServerStatusJob?.cancel() }
         runCatching { localServer?.stop() }
         localServer = null
+        runCatching { integrationDiscovery?.stop() }
+        integrationDiscovery = null
         runCatching { activeProvider()?.retireSessions() }
         // Descriptors retire their sessions; the session owner drains and releases adapters.
         runCatching {

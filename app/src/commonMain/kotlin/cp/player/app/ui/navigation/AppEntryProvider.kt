@@ -13,6 +13,7 @@ import cp.player.app.ui.screen.AboutScreen
 import cp.player.app.ui.screen.AccountScreen
 import cp.player.app.ui.screen.AiAssistantScreen
 import cp.player.app.ui.screen.AiSettingsScreen
+import cp.player.app.ui.screen.AiSettingsSubPageScreen
 import cp.player.app.ui.screen.AlbumDetailScreen
 import cp.player.app.ui.screen.AlbumWallScreen
 import cp.player.app.ui.screen.AnnualReportScreen
@@ -228,6 +229,11 @@ private fun RenderAppRoute(
         is AppRoute.AppearanceSettings -> AppearanceSettingsScreen(route.targetSettingId).Content()
         is AppRoute.PlaybackSettings -> PlaybackSettingsScreen(route.targetSettingId).Content()
         AppRoute.AiSettings -> AiSettingsScreen().Content()
+        is AppRoute.AiSettingsSubPage -> AiSettingsSubPageScreen(
+            section = route.section,
+            presetId = route.presetId,
+            targetSettingId = route.targetSettingId,
+        ).Content()
         is AppRoute.AiAssistant -> AiAssistantScreen(
             initialPrompt = route.initialPrompt,
             sessionId = route.sessionId,

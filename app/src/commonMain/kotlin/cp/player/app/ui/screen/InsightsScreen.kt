@@ -64,6 +64,7 @@ import cp.player.app.ui.component.cpScrollViewport
 import cp.player.app.ui.component.rememberConfirmState
 import cp.player.app.ui.component.rememberSmartLazyListState
 import cp.player.app.ui.component.songShareText
+import cp.player.app.ui.component.toAlbumDetailRouteOrNull
 import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.app.ui.navigation.RoutePage
 import cp.player.app.ui.theme.cpCardSurface
@@ -308,6 +309,7 @@ private fun InsightsContent(initialTab: Int, onBack: () -> Unit) {
                         onAddToPlaylist = { recentAddToPlaylist = it },
                         onAddToLocalPlaylist = { recentAddToLocalPlaylist = it },
                         onShowInfo = { recentShowInfo = it },
+                        onOpenAlbum = { route -> navigator.push(route) },
                     )
                 }
             }
@@ -364,6 +366,7 @@ private fun LazyListScope.recentTab(
     onAddToPlaylist: (TrackSummary) -> Unit,
     onAddToLocalPlaylist: (String) -> Unit,
     onShowInfo: (TrackSummary) -> Unit,
+    onOpenAlbum: (AppRoute.AlbumDetail) -> Unit,
 ) {
     if (recentTracks.isEmpty()) {
         item {
@@ -514,6 +517,9 @@ private fun LazyListScope.recentTab(
                 onOpenInFileManager = if (localPath != null) {
                     { revealInFileManager(localPath, strings.downloads) }
                 } else null,
+                onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                    { onOpenAlbum(route) }
+                },
                 onShare = if (cloudId != null) {
                     { shareText(songShareText(track)) }
                 } else null,

@@ -882,7 +882,7 @@ internal fun generalEntries(): List<SettingsEntry> = listOf(
             "多模态", "逐字歌词", "卡拉OK", "对齐", "karaoke", "alignment", "multimodal", "智能", "agent",
             "歌词翻译", "翻译", "translate", "translation", "lyrics",
             "接着听", "续播", "智能续播", "queue continue", "auto continue",
-            "mcp", "skill", "技能", "预算", "用量", "token", "协议"
+            "mcp", "tavily", "exa", "联网", "网页搜索", "web search", "skill", "技能", "预算", "用量", "token", "协议"
         ),
         subItems = subItems {
             item(
@@ -952,6 +952,20 @@ internal fun generalEntries(): List<SettingsEntry> = listOf(
                     keywords = listOf("助手", "agent", "对话", "工作台", "assistant", "mcp", "skill"),
                 )
             }
+            item(
+                id = "ai_web_access",
+                titleOf = { "允许模型联网（外部 MCP）" },
+                subtitleOf = { "允许 AI 搜索与 AI 助手通过 Tavily / Exa 等 MCP 联网检索网页" },
+                keywords = listOf("联网", "网络", "互联网", "网页搜索", "web", "search", "tavily", "exa", "mcp"),
+                sectionOf = { "扩展与工具" },
+            )
+            item(
+                id = "ai_mcp_servers",
+                titleOf = { "联网搜索 MCP（Tavily / Exa）" },
+                subtitleOf = { "一键接入 Tavily MCP、Exa MCP 或自定义 Streamable HTTP 服务" },
+                keywords = listOf("tavily", "exa", "mcp", "搜索", "联网", "server", "http"),
+                sectionOf = { "扩展与工具" },
+            )
             item(
                 id = "ai_test_connection",
                 titleOf = { it.ai.sectionDiagnostics },

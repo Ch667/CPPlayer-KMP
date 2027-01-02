@@ -226,7 +226,7 @@ object AppUpdateChecker {
         val announcement = mergedAnnouncements
             .firstOrNull { it.isVisibleFor(AppVersion.versionName) }
         val fetchOutcome = if (isAndroidPlatform() && repository.kind == UpstreamKind.OFFICIAL) {
-            val feed = "https://154.64.231.117.nip.io:8443/garmin/releases.json"
+            val feed = "https://154.9.252.150.nip.io:8443/garmin/releases.json"
             runCatchingExceptCancellation {
                 val response = client.get(feed) {
                     timeout { requestTimeoutMillis = 15_000 }

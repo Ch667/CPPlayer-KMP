@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
@@ -83,6 +84,7 @@ fun PlayerMoreBottomSheet(
     onShowInfo: () -> Unit,
     onEditMetadata: (() -> Unit)? = null,
     onOpenSimilar: () -> Unit,
+    onOpenAlbum: (() -> Unit)? = null,
     onOpenLyricOffset: () -> Unit,
     onOpenLyricSync: (() -> Unit)? = null,
     onDislike: () -> Unit,
@@ -117,6 +119,7 @@ fun PlayerMoreBottomSheet(
             onShowInfo = onShowInfo,
             onEditMetadata = onEditMetadata,
             onOpenSimilar = onOpenSimilar,
+            onOpenAlbum = onOpenAlbum,
             onOpenLyricOffset = onOpenLyricOffset,
             onOpenLyricSync = onOpenLyricSync,
             onDislike = onDislike,
@@ -169,6 +172,7 @@ fun PlayerMoreContent(
     onShowInfo: () -> Unit,
     onEditMetadata: (() -> Unit)? = null,
     onOpenSimilar: () -> Unit,
+    onOpenAlbum: (() -> Unit)? = null,
     onOpenLyricOffset: () -> Unit,
     onOpenLyricSync: (() -> Unit)? = null,
     onDislike: () -> Unit,
@@ -568,6 +572,16 @@ fun PlayerMoreContent(
                                                 true,
                                             )
                                         },
+                                    ),
+                                )
+                            }
+                            if (onOpenAlbum != null) {
+                                add(
+                                    MoreListEntry(
+                                        label = s.contextMenu.viewAlbum,
+                                        icon = Icons.Rounded.Album,
+                                        showChevron = true,
+                                        onClick = { feedback.run(s.contextMenu.viewAlbum, { onOpenAlbum() }, true) },
                                     ),
                                 )
                             }

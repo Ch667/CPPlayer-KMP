@@ -13,14 +13,40 @@ import cp.player.core.control.isTokenSatisfied
 object IntegrationRoutes {
     const val API_PREFIX = "/api/v1"
 
+    // 发现与蓝牙式快速配对
+    const val PAIR_INFO = "$API_PREFIX/pair/info"
+    const val PAIR_REQUEST = "$API_PREFIX/pair/request"
+    const val PAIR_STATUS = "$API_PREFIX/pair/status/{requestId}"
+    const val PAIR_BY_CODE = "$API_PREFIX/pair/by-code"
+    const val PAIR_REVOKE = "$API_PREFIX/pair/revoke"
+
+    // 基础信息与搜索
     const val META = "$API_PREFIX/meta"
     const val PROVIDERS = "$API_PREFIX/providers"
     const val SEARCH = "$API_PREFIX/search"
     const val TRACK = "$API_PREFIX/tracks/{mediaId}"
     const val TRACK_BATCH = "$API_PREFIX/tracks/batch"
+
+    // 曲库 / 歌单 / 专辑 / 歌词
+    const val ME_PLAYLISTS = "$API_PREFIX/me/playlists"
+    const val PLAYLIST_TRACKS = "$API_PREFIX/playlists/{mediaId}/tracks"
+    const val ALBUM_DETAIL = "$API_PREFIX/albums/{mediaId}"
+    const val LIBRARY_RECENT = "$API_PREFIX/library/recent"
+    const val LIBRARY_DAILY = "$API_PREFIX/library/daily"
+    const val TRACK_LYRICS = "$API_PREFIX/lyrics/{mediaId}"
+
+    // 音频流信息（后处理前探）
+    const val STREAM_INFO = "$API_PREFIX/stream/info/{mediaId}"
+
+    // 播放状态与播控
     const val PLAYBACK = "$API_PREFIX/playback"
     const val PLAYBACK_LYRICS = "$API_PREFIX/playback/lyrics"
+    const val PLAYBACK_QUEUE_GET = "$API_PREFIX/playback/queue"
     const val PLAYBACK_ACTION = "$API_PREFIX/playback/{action}"
+    const val PLAYBACK_SEEK = "$API_PREFIX/playback/seek"
+    const val PLAYBACK_VOLUME = "$API_PREFIX/playback/volume"
+    const val PLAYBACK_MODE = "$API_PREFIX/playback/mode"
+    const val PLAYBACK_INDEX = "$API_PREFIX/playback/index"
 
     /** 字面段 `queue` 优先于 `{action}` 参数段匹配，二者不冲突；`queue` 因此不能再当动作名。 */
     const val PLAYBACK_QUEUE = "$API_PREFIX/playback/queue"
@@ -125,4 +151,8 @@ fun parseBearerToken(header: String?): String? {
  *
  * - jvm（Android / Desktop 共用）：`KtorIntegrationRoutes`，把路由挂进 Ktor 引擎。
  */
-expect fun createIntegrationRoutes(service: IntegrationService): IntegrationRouteMount
+expect fun createIntegrationRoutes(
+    service: IntegrationService,
+    pairing: IntegrationPairingManager? = null,
+    activeConfig: (() -> LocalServerConfig)? = null,
+): IntegrationRouteMount

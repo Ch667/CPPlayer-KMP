@@ -80,6 +80,7 @@ import cp.player.app.ui.component.playlistShareText
 import cp.player.app.ui.component.rememberConfirmState
 import cp.player.app.ui.component.rememberSmartLazyListState
 import cp.player.app.ui.component.songShareText
+import cp.player.app.ui.component.toAlbumDetailRouteOrNull
 import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.app.ui.navigation.RoutePage
 import cp.player.app.ui.navigation.pageModel
@@ -625,6 +626,9 @@ private fun UserProfileContent(
                                 isDownloaded = AppModel.isDownloaded(track.id),
                                 onDownload = { AppModel.downloadTrack(track) },
                                 onAddToPlaylist = { addToPlaylistTrack = track },
+                                onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                                    { navigator.push(route) }
+                                },
                                 onShowInfo = { showInfoTarget = track },
                                 onShare = { shareText(songShareText(track)) },
                             )
@@ -764,6 +768,9 @@ private fun UserProfileContent(
             onShowInfo = { showInfoTarget = track },
             onShare = { shareText(songShareText(track)) },
             onPlayMv = playMvAction(track),
+            onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                { navigator.push(route) }
+            },
         )
     }
 
