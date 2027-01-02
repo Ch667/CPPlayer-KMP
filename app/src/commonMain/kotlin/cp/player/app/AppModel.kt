@@ -908,6 +908,30 @@ object AppModel {
     fun setExposeDataApi(enabled: Boolean) = connectivity.setExposeDataApi(enabled)
     fun setAllowRemoteControl(enabled: Boolean) = connectivity.setAllowRemoteControl(enabled)
     fun setExposeMcp(enabled: Boolean) = connectivity.setExposeMcp(enabled)
+    fun setAllowQuickPairing(enabled: Boolean) = connectivity.setAllowQuickPairing(enabled)
+    fun setAllowLanDiscovery(enabled: Boolean) = connectivity.setAllowLanDiscovery(enabled)
+    val pendingPairingRequestsFlow: StateFlow<List<cp.player.core.integration.PendingPairingRequest>>
+        get() = connectivity.pendingPairingRequests
+    val pairedClientsFlow: StateFlow<List<cp.player.core.integration.PairedClient>>
+        get() = connectivity.pairedClients
+    val manualPairingPinFlow: StateFlow<cp.player.core.integration.ManualPairingPin?>
+        get() = connectivity.manualPairingPin
+    fun approvePairingRequest(
+        requestId: String,
+        grantedScopes: Collection<String>? = null,
+        persistent: Boolean? = null,
+    ) = connectivity.approvePairingRequest(requestId, grantedScopes, persistent)
+    fun denyPairingRequest(requestId: String) = connectivity.denyPairingRequest(requestId)
+    fun generateManualPairingPin(
+        defaultScopes: List<String> = cp.player.core.integration.IntegrationScopes.DEFAULT_GAME,
+    ) = connectivity.generateManualPairingPin(defaultScopes)
+    fun clearManualPairingPin() = connectivity.clearManualPairingPin()
+    fun updatePairedClientScopes(clientId: String, scopes: Collection<String>) =
+        connectivity.updatePairedClientScopes(clientId, scopes)
+    fun revokePairedClient(clientId: String) = connectivity.revokePairedClient(clientId)
+    fun revokeAllPairedClients() = connectivity.revokeAllPairedClients()
+    fun buildPairingUri(host: String, port: Int, pin: cp.player.core.integration.ManualPairingPin?): String =
+        connectivity.buildPairingUri(host, port, pin)
     fun regenerateLocalServerToken(): String = connectivity.regenerateLocalServerToken()
     fun restoreLocalServer() = connectivity.restoreLocalServer()
 

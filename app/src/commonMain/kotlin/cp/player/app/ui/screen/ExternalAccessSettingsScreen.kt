@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,13 +23,21 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.rounded.BluetoothConnected
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.WifiFind
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,8 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cp.player.app.ui.navigation.RoutePage
 import cp.player.app.AppModel
 import cp.player.app.i18n.CpStrings
@@ -61,13 +72,21 @@ import cp.player.app.ui.component.SettingsSection
 import cp.player.app.ui.component.SettingsSegmentedItem
 import cp.player.app.ui.component.SettingsSwitchItem
 import cp.player.app.ui.component.SettingsTextInputItem
+import cp.player.app.ui.component.pairingClientIcon
+import cp.player.app.ui.component.pairingScopeLabel
+import cp.player.app.ui.component.pairingTypeLabel
 import cp.player.app.ui.util.UiEvents
 import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.core.control.LocalServerConfig
 import cp.player.core.control.OutputMode
 import cp.player.core.control.PushResult
 import cp.player.core.control.resolveAdvertisedHost
+import cp.player.core.integration.IntegrationScopes
+import cp.player.core.integration.ManualPairingPin
+import cp.player.core.integration.PairedClient
+import cp.player.core.util.currentTimeMillis
 import cp.player.app.ui.component.CpText
+import kotlinx.coroutines.delay
 
 /**
  * 外部访问与本地服务设置页面：本地 HTTP 流媒体服务、访问令牌与外部推送集成。
@@ -80,10 +99,13 @@ class ExternalAccessSettingsScreen : RoutePage {
         val config by AppModel.localServerConfigFlow.collectAsState()
         val status by AppModel.localServerStatus.collectAsState()
         val lastPush by AppModel.lastPushResult.collectAsState()
+        val pairedClients by AppModel.pairedClientsFlow.collectAsState()
+        val manualPin by AppModel.manualPairingPinFlow.collectAsState()
         var probing by remember { mutableStateOf(false) }
         var probeResult by remember { mutableStateOf<PushResult?>(null) }
         var stageThemeIndex by remember { mutableIntStateOf(0) }
         var showStageQr by remember { mutableStateOf(false) }
+        var showPairQr by remember { mutableStateOf(false) }
 
         val body: @Composable (Modifier) -> Unit = { pageModifier ->
             SettingsPage(pageModifier) {
@@ -177,7 +199,17 @@ class ExternalAccessSettingsScreen : RoutePage {
                     )
                 }
 
-                // ---- 2. 端口 ----
+                // ---- 2. 快速配对与设备授权（蓝牙式弹窗 + WiFi 自动发现） ----
+                QuickPairingSection(
+                    s = s,
+                    config = config,
+                    manualPin = manualPin,
+                    pairedClients = pairedClients,
+                    showQr = showPairQr,
+                    onToggleQr = { showPairQr = !showPairQr },
+                )
+
+                // ---- 3. 端口 ----
                 SettingsSection(s.externalAccess.sectionPort) {
                     SettingsTextInputItem(
                         title = s.externalAccess.port,
@@ -731,6 +763,120 @@ private fun encodeUriComponentSimple(value: String): String = buildString(value.
             append('%')
             append(hex[(c shr 4) and 0xF])
             append(hex[c and 0xF])
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickPairingSection(
+    s: CpStrings,
+    config: LocalServerConfig,
+    manualPin: ManualPairingPin?,
+    pairedClients: List<PairedClient>,
+    showQr: Boolean,
+    onToggleQr: () -> Unit,
+) {
+    val host = resolveAdvertisedHost(config.bindAddress)
+    val pairUri = remember(host, config.streamPort, manualPin) { AppModel.buildPairingUri(host, config.streamPort, manualPin) }
+    var pinSec by remember(manualPin?.expiresAt) {
+        mutableIntStateOf(manualPin?.let { ((it.expiresAt - currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0) } ?: 0)
+    }
+    LaunchedEffect(manualPin?.expiresAt) {
+        val target = manualPin?.expiresAt ?: return@LaunchedEffect
+        while (pinSec > 0) {
+            delay(1000L)
+            pinSec = ((target - currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+        }
+    }
+
+    SettingsSection(s.externalAccess.sectionPairing) {
+        SettingsSwitchItem(title = s.externalAccess.allowQuickPairing, subtitle = s.externalAccess.allowQuickPairingNote, checked = config.allowQuickPairing, onCheckedChange = AppModel::setAllowQuickPairing, icon = Icons.Rounded.BluetoothConnected, index = 0, total = 2)
+        SettingsSwitchItem(title = s.externalAccess.allowLanDiscovery, subtitle = s.externalAccess.allowLanDiscoveryNote, checked = config.allowLanDiscovery, onCheckedChange = AppModel::setAllowLanDiscovery, icon = Icons.Rounded.WifiFind, index = 1, total = 2)
+    }
+    if (config.allowLanDiscovery && config.boundToLoopback) {
+        SettingsNote(s.externalAccess.lanDiscoveryNeedLanNote, emphasis = SettingsNoteEmphasis.WARNING)
+    }
+    if (config.allowQuickPairing) {
+        SettingsFieldGroup {
+            if (manualPin != null && pinSec > 0) {
+                CpText(s.externalAccess.pairPinTitle, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                CpText(manualPin.formattedCode, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 4.sp), color = MaterialTheme.colorScheme.onSurface)
+                CpText("${s.externalAccess.pairPinHint} · ${s.externalAccess.pairDialogExpiresIn(pinSec)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { AppModel.generateManualPairingPin() }) {
+                    Icon(if (manualPin == null) Icons.Rounded.Key else Icons.Rounded.Refresh, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    CpText(if (manualPin == null) s.externalAccess.generatePairPin else s.externalAccess.refreshPairPin, maxLines = 1)
+                }
+                if (manualPin != null) {
+                    OutlinedButton(onClick = onToggleQr) {
+                        Icon(Icons.Filled.QrCode2, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        CpText(if (showQr) s.externalAccess.pairHideQr else s.externalAccess.pairShowQr, maxLines = 1)
+                    }
+                    OutlinedButton(onClick = { shareText(pairUri); UiEvents.notify(s.externalAccess.pairLinkCopied) }) {
+                        Icon(Icons.Filled.ContentCopy, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        CpText(s.externalAccess.pairCopyLink, maxLines = 1)
+                    }
+                    TextButton(onClick = { AppModel.clearManualPairingPin() }) { CpText(s.externalAccess.clearPairPin, maxLines = 1) }
+                }
+            }
+            AnimatedVisibility(visible = showQr && manualPin != null) {
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(shape = MaterialTheme.shapes.medium, color = Color.White) { QrCodeImage(pairUri, Modifier.padding(10.dp).size(168.dp)) }
+                    CpText(s.externalAccess.pairQrHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+    SettingsSection(s.externalAccess.sectionPairedDevices) {
+        if (pairedClients.isEmpty()) {
+            SettingsFieldGroup { CpText(s.externalAccess.pairedEmptyNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                pairedClients.forEach { PairedClientCard(s, it) }
+                if (pairedClients.size > 1) {
+                    TextButton(onClick = { AppModel.revokeAllPairedClients() }, modifier = Modifier.align(Alignment.End)) { CpText(s.externalAccess.pairRevokeAll) }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PairedClientCard(s: CpStrings, client: PairedClient) {
+    var expanded by remember(client.clientId) { mutableStateOf(false) }
+    val source = if (client.isLoopback) s.externalAccess.pairSourceLocal else s.externalAccess.pairSourceLan(client.lastRemoteAddress)
+    val persist = if (client.persistent) s.externalAccess.pairStatusPersistent else s.externalAccess.pairStatusSession
+    SettingsFieldGroup {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(pairingClientIcon(client.clientType), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f)) {
+                CpText(client.clientName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                CpText("${pairingTypeLabel(s, client.clientType)} · $source · $persist", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { expanded = !expanded }) { CpText(if (expanded) s.externalAccess.pairHidePermissions else s.externalAccess.pairManagePermissions, maxLines = 1) }
+            OutlinedButton(onClick = { AppModel.revokePairedClient(client.clientId); UiEvents.notify(s.externalAccess.pairRevoked) }) {
+                Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                CpText(s.externalAccess.pairRevoke, maxLines = 1)
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
+            FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                IntegrationScopes.ALL.forEach { scope ->
+                    val on = scope in client.grantedScopes
+                    FilterChip(
+                        selected = on,
+                        onClick = { AppModel.updatePairedClientScopes(client.clientId, if (on) client.grantedScopes - scope else client.grantedScopes + scope) },
+                        label = { CpText(pairingScopeLabel(s, scope), maxLines = 1) },
+                    )
+                }
+            }
         }
     }
 }

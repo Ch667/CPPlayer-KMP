@@ -771,6 +771,7 @@ fun App(
                 }
             }
             AppUpdateHost()
+            cp.player.app.ui.component.PairingPromptHost()
             }
         }
         }
