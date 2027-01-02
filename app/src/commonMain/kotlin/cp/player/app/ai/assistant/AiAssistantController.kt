@@ -873,7 +873,7 @@ class AiAssistantController internal constructor(
                     it.kind == AssistantContextChipKind.EXTERNAL_DIR ||
                     it.kind == AssistantContextChipKind.SKILL
             } || effectiveWorkspaceRoots(sessionId).isNotEmpty() ||
-                config.effectiveMcpServers(McpServerScope.ASSISTANT).isNotEmpty()
+                config.effectiveMcpServers(McpServerScope.ASSISTANT, respectWebAccess = true).isNotEmpty()
             val isReadOnlyAsk = mode == AssistantMode.CHAT && hasReadContext
             val allowTools = mode != AssistantMode.CHAT || isReadOnlyAsk
             val maxSteps = when {
@@ -903,7 +903,7 @@ class AiAssistantController internal constructor(
             val stableSkillsLine = if (config.aiAssistantSkillsEnabled) {
                 _state.value.availableSkills.joinToString(" | ") { "${it.id}: ${it.description.take(48)}" }
             } else ""
-            val stableMcpLine = config.effectiveMcpServers(McpServerScope.ASSISTANT)
+            val stableMcpLine = config.effectiveMcpServers(McpServerScope.ASSISTANT, respectWebAccess = true)
                 .joinToString(" | ") { s ->
                     val count = AiConfigManager.instance.mcpPool.cachedToolCount(s.id)
                     val suffix = if (count != null) "(${count}工具)" else "(懒加载)"
@@ -1208,7 +1208,7 @@ class AiAssistantController internal constructor(
         if (mcpAliases.isNotEmpty()) {
             val config = AiConfigManager.instance.currentConfig
             val pool = AiConfigManager.instance.mcpPool
-            val servers = config.effectiveMcpServers(McpServerScope.ASSISTANT)
+            val servers = config.effectiveMcpServers(McpServerScope.ASSISTANT, respectWebAccess = true)
             val mcpSet = loadedMcpBySession.getOrPut(sid) { LinkedHashSet() }
             val toolBucket = dynamicMcpToolsBySession.getOrPut(sid) { LinkedHashMap() }
             for (alias in mcpAliases) {
@@ -1273,8 +1273,13 @@ class AiAssistantController internal constructor(
             if (packId == "skill" && !cfg.aiAssistantSkillsEnabled) return@forEach
             toolsByPack[packId].orEmpty().forEach { result[it.spec.name] = it }
         }
-        dynamicMcpToolsBySession[sessionId]?.values?.forEach { list ->
-            list.forEach { result[it.spec.name] = it }
+        val activeMcpAliases = cfg.effectiveMcpServers(McpServerScope.ASSISTANT, respectWebAccess = true)
+            .map { it.effectiveAlias() }
+            .toSet()
+        dynamicMcpToolsBySession[sessionId]?.forEach { (alias, list) ->
+            if (alias in activeMcpAliases) {
+                list.forEach { result[it.spec.name] = it }
+            }
         }
         return result.values.toList()
     }

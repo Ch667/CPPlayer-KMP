@@ -19,7 +19,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,8 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import cp.player.app.ui.component.CpAlertDialog
 import cp.player.app.ui.component.CpText
 import cp.player.app.ui.component.SettingsClickItem
 import cp.player.core.ai.AiApiFormat
@@ -154,7 +155,7 @@ internal fun ModelPickerDialog(
     }
     val isEmptyResult = savedFiltered.isEmpty() && fetchedFiltered.isEmpty() && recommendedFiltered.isEmpty()
 
-    AlertDialog(
+    CpAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -292,7 +293,7 @@ private fun ModelPickerOptionRow(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
@@ -341,7 +342,7 @@ internal fun AddModelsDialog(
             .filter(String::isNotEmpty)
             .distinct()
     }
-    AlertDialog(
+    CpAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("添加模型") },
         text = {
@@ -399,7 +400,7 @@ internal fun SelectFetchedModelsDialog(
         if (query.isBlank()) models else models.filter { it.contains(query.trim(), ignoreCase = true) }
     }
 
-    AlertDialog(
+    CpAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("从端点拉取模型（已选 ${selected.size}）") },
         text = {
@@ -495,7 +496,7 @@ internal fun AddProviderTemplateDialog(
         )
     }
 
-    AlertDialog(
+    CpAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("添加供应商") },
         text = {
@@ -564,7 +565,7 @@ internal fun RenamePresetDialog(
     onConfirm: (String) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
-    AlertDialog(
+    CpAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("重命名供应商") },
         text = {

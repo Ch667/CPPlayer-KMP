@@ -72,6 +72,7 @@ class AiConfigManager(
         private const val KEY_AI_SEARCH_MCP_ENABLED = "ai_search_mcp_enabled"
         private const val KEY_AI_SEARCH_MCP_SERVER_URL = "ai_search_mcp_server_url"
         private const val KEY_AI_SEARCH_MCP_AUTH_TOKEN = "ai_search_mcp_auth_token"
+        private const val KEY_AI_WEB_ACCESS_ENABLED = "ai_web_access_enabled"
         private const val KEY_AI_ASSISTANT_ENABLED = "ai_assistant_enabled"
         private const val KEY_AI_ASSISTANT_MODEL = "ai_assistant_model"
         private const val KEY_AI_ASSISTANT_DEFAULT_MODE = "ai_assistant_default_mode"
@@ -101,6 +102,17 @@ class AiConfigManager(
                 "reasoner" in m ||
                 Regex("(^|[/:-])r1($|[-:])").containsMatchIn(m)
         }
+
+        private fun isSensitiveHeaderName(name: String): Boolean {
+            val lower = name.trim().lowercase()
+            return "key" in lower || "token" in lower || "auth" in lower || "secret" in lower || "cookie" in lower
+        }
+
+        private fun sealHeaders(headers: Map<String, String>, cipher: SecretCipher): Map<String, String> =
+            headers.mapValues { (k, v) -> if (isSensitiveHeaderName(k)) cipher.sealSecret(v) else v }
+
+        private fun readHeaders(headers: Map<String, String>, cipher: SecretCipher): Map<String, String> =
+            headers.mapValues { (k, v) -> if (isSensitiveHeaderName(k)) cipher.readSecret(v) else v }
 
         /** 剥离推理模型输出的 `<think>...</think>` 思考过程，便于下游提取 JSON 或正文。 */
         fun stripThinkingTags(raw: String): String =
@@ -185,7 +197,10 @@ class AiConfigManager(
                 ?.takeIf { it.isNotBlank() }
                 ?.let { json.decodeFromString(ListSerializer(McpServerConfig.serializer()), it) }
         }.getOrNull().orEmpty().map { s ->
-            s.copy(authToken = cipher.readSecret(s.authToken))
+            s.copy(
+                authToken = cipher.readSecret(s.authToken),
+                customHeaders = readHeaders(s.customHeaders, cipher),
+            )
         }
         val workspaceRoots = runCatching {
             storage.getString(KEY_AI_ASSISTANT_WORKSPACE_ROOTS)
@@ -240,6 +255,7 @@ class AiConfigManager(
             aiSearchMcpEnabled = getBool(KEY_AI_SEARCH_MCP_ENABLED, false),
             aiSearchMcpServerUrl = storage.getString(KEY_AI_SEARCH_MCP_SERVER_URL).orEmpty(),
             aiSearchMcpAuthToken = cipher.readSecret(storage.getString(KEY_AI_SEARCH_MCP_AUTH_TOKEN)),
+            aiWebAccessEnabled = getBool(KEY_AI_WEB_ACCESS_ENABLED, true),
             aiAssistantEnabled = getBool(KEY_AI_ASSISTANT_ENABLED, true),
             aiAssistantModel = storage.getString(KEY_AI_ASSISTANT_MODEL).orEmpty(),
             aiAssistantDefaultMode = storage.getString(KEY_AI_ASSISTANT_DEFAULT_MODE) ?: "AUTO",
@@ -343,12 +359,18 @@ class AiConfigManager(
         storage.putString(KEY_AI_SEARCH_MCP_ENABLED, config.aiSearchMcpEnabled.toString())
         storage.putString(KEY_AI_SEARCH_MCP_SERVER_URL, config.aiSearchMcpServerUrl.trim())
         storage.putString(KEY_AI_SEARCH_MCP_AUTH_TOKEN, cipher.sealSecret(config.aiSearchMcpAuthToken))
+        storage.putString(KEY_AI_WEB_ACCESS_ENABLED, config.aiWebAccessEnabled.toString())
         storage.putString(KEY_AI_ASSISTANT_ENABLED, config.aiAssistantEnabled.toString())
         storage.putString(KEY_AI_ASSISTANT_MODEL, config.aiAssistantModel)
         storage.putString(KEY_AI_ASSISTANT_DEFAULT_MODE, config.aiAssistantDefaultMode)
         storage.putString(KEY_AI_ASSISTANT_MAX_STEPS, config.aiAssistantMaxSteps.coerceIn(2, 30).toString())
         storage.putString(KEY_AI_ASSISTANT_PERMISSION_POLICY, config.aiAssistantPermissionPolicy)
-        val sealedMcp = config.mcpServers.map { it.copy(authToken = cipher.sealSecret(it.authToken)) }
+        val sealedMcp = config.mcpServers.map {
+            it.copy(
+                authToken = cipher.sealSecret(it.authToken),
+                customHeaders = sealHeaders(it.customHeaders, cipher),
+            )
+        }
         storage.putString(KEY_MCP_SERVERS, json.encodeToString(ListSerializer(McpServerConfig.serializer()), sealedMcp))
         storage.putString(KEY_AI_ASSISTANT_SKILLS_ENABLED, config.aiAssistantSkillsEnabled.toString())
         storage.putString(KEY_AI_ASSISTANT_FILES_ENABLED, config.aiAssistantFilesEnabled.toString())
@@ -561,7 +583,8 @@ class AiConfigManager(
 
     /** 基于当前配置创建用于进阶 AI 搜索的 Streamable HTTP MCP 客户端（未启用或地址无效返回 null）。 */
     fun createAiSearchMcpClient(config: AiConfig = currentConfig): McpHttpClient? {
-        val searchServer = config.effectiveMcpServers(McpServerScope.AI_SEARCH).firstOrNull()
+        if (!config.aiWebAccessEnabled) return null
+        val searchServer = config.effectiveMcpServers(McpServerScope.AI_SEARCH, respectWebAccess = true).firstOrNull()
         if (searchServer != null) return mcpPool.getOrCreateClient(searchServer)
         if (!config.aiSearchMcpEnabled) return null
         val url = config.aiSearchMcpServerUrl.trim()

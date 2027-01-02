@@ -7,6 +7,7 @@ import cp.player.core.ai.AiConfigManager
 import cp.player.core.ai.AiFeatureId
 import cp.player.core.ai.AiToolCall
 import cp.player.core.ai.AiToolResult
+import cp.player.core.ai.McpServerScope
 import cp.player.core.music.PlaylistSummary
 import cp.player.core.util.PlatformDispatchers
 import cp.player.core.util.currentTimeMillis
@@ -42,7 +43,8 @@ class AiSearchAgent(
         private const val MAX_CALLS_PER_STEP = 4
         private const val TOTAL_TIMEOUT_MS = 45_000L
         private const val TURN_TIMEOUT_MS = 18_000L
-        private const val MAX_MCP_TOOLS = 10
+        private const val MAX_MCP_TOOLS = 12
+        private const val MAX_MCP_TOOLS_PER_SERVER = 6
 
         private val json = Json {
             ignoreUnknownKeys = true
@@ -60,7 +62,7 @@ class AiSearchAgent(
 硬性规则：
 1. 若用户描述包含否定条件，优先通过 `exclude_candidates` 硬排除；但到了最后一步以 `finish_search` 收口为最高优先级。
 2. 复杂的复合需求应并行调用多个工具以提高效率和覆盖面。
-3. 若挂载了 `mcp_*` 外部工具（例如 Web 搜索），只在曲库元数据不足（电影/综艺插曲、歌词出处、冷门流派代表作等）时调用它查线索；拿到歌名/歌手线索后**必须**再调 `search_online` 回填为曲库内的可播放曲目。
+3. 若挂载了 `mcp_*` / `mcp__*` 外部联网工具（如 Tavily、Exa 网页搜索），在曲库元数据不足（电影/综艺插曲、歌词出处、最新热歌、榜单、冷门流派代表作等）时主动调用它查线索；拿到歌名/歌手线索后**必须**再调 `search_online` 回填为曲库内的可播放曲目。
 4. **真实性红线**：`finish_search` 里的 `mediaId` 必须严格来自之前工具返回结果，绝不能编造。
 5. `summary` 用简洁自然的中文告诉用户本次筛选思路、已排除条件（如有）或外部线索未收录提示，不要暴露工具名或 `mediaId`。
 """.trimIndent()
@@ -102,16 +104,29 @@ class AiSearchAgent(
             val registry = ToolRegistry()
             buildBuiltInSearchTools(workspace, searchEngine = searchEngine).forEach(registry::register)
 
-            // 可选挂载外部 MCP Streamable HTTP 工具（例如 Web 搜索）
-            if (config.hasAiSearchMcpConfig()) {
-                onProgress?.invoke(AiSearchAgentProgress(0, MAX_STEPS, "正在连接外部 MCP 工具…"))
-                val mcpClient = AiConfigManager.instance.createAiSearchMcpClient(config)
-                if (mcpClient != null) {
-                    val mcpTools = runCatching { mcpClient.listTools().getOrNull() }.getOrNull().orEmpty()
-                    mcpTools.take(MAX_MCP_TOOLS).forEach { def ->
-                        registry.register(McpRemoteTool(mcpClient, def))
-                    }
+            // 并行挂载所有已启用的外部联网 MCP Server（如 Tavily / Exa / 自定义 Streamable HTTP）
+            val mcpServers = config.effectiveMcpServers(McpServerScope.AI_SEARCH, respectWebAccess = true)
+            if (mcpServers.isNotEmpty()) {
+                val labels = mcpServers.joinToString(" / ") { it.name }
+                onProgress?.invoke(AiSearchAgentProgress(0, MAX_STEPS, "正在连接联网 MCP：$labels…"))
+                val pool = AiConfigManager.instance.mcpPool
+                val discovered = coroutineScope {
+                    mcpServers.map { server ->
+                        async {
+                            val client = pool.getOrCreateClient(server) ?: return@async emptyList<McpRemoteTool>()
+                            val defs = runCatching { pool.listTools(server).getOrNull() }.getOrNull().orEmpty()
+                            defs.take(MAX_MCP_TOOLS_PER_SERVER).map { def ->
+                                McpRemoteTool(
+                                    client = client,
+                                    def = def,
+                                    overrideName = pool.namespacedToolName(server, def.name),
+                                    serverLabel = server.name,
+                                )
+                            }
+                        }
+                    }.flatMap { it.await() }
                 }
+                discovered.take(MAX_MCP_TOOLS).forEach(registry::register)
             }
 
             val messages = ArrayList<AiAgentMessage>()
@@ -351,9 +366,9 @@ $transcript
             appendLine()
         }
         appendLine("当前找歌需求：$query")
-        val hasMcp = toolNames.any { it.startsWith("mcp_") }
-        if (hasMcp) {
-            appendLine("提示：已挂载外部 MCP 工具（${toolNames.filter { it.startsWith("mcp_") }.joinToString(", ")}），仅在曲库元数据不足时调用它查线索，拿到歌名/歌手后再调 search_online 回填。")
+        val mcpTools = toolNames.filter { it.startsWith("mcp_") }
+        if (mcpTools.isNotEmpty()) {
+            appendLine("提示：已允许联网并挂载外部 MCP 工具（${mcpTools.joinToString(", ")}），在曲库元数据不足（如影视插曲、歌词出处、最新歌曲或冷门流派）时可调用它们查线索，拿到歌名/歌手后再调 search_online 回填。")
         }
     }
 

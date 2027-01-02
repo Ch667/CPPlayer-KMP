@@ -58,7 +58,7 @@ internal object AssistantGuides {
         appendLine("使用规则：需要操作时先调 `load_capability(packs=[...])` 加载对应工具（外部服务传 `mcp:<alias>`）。只引用真实返回的 ID、路径和数值；有明显歧义时用 `ask_user_choice` 确认；发现用户长期偏好时用 `update_user_profile` 记录。")
         appendLine("能力包：${allPacks.joinToString(" | ") { "${it.id}${if (it.id in loadedPacks) "*" else ""}(${it.oneLiner})" }}")
         if (skillsIndexLine.isNotBlank()) appendLine("可用技能（load_skill）：$skillsIndexLine")
-        if (mcpIndexLine.isNotBlank()) appendLine("外部 MCP（load_capability 传 mcp:<alias>）：$mcpIndexLine")
+        if (mcpIndexLine.isNotBlank()) appendLine("已允许联网 / 外部 MCP（如需查实时信息、网页或外部数据，先调 load_capability 传 mcp:<alias>）：$mcpIndexLine")
         if (workspaceAgentsSnippet.isNotBlank()) {
             appendLine("[工作区规则 AGENTS.md]")
             appendLine(workspaceAgentsSnippet.take(1_600))
@@ -81,7 +81,7 @@ internal object AssistantGuides {
         appendLine("当前为「问答 / Ask」只读模式：可以回答问题，并在需要时调用只读工具查阅资料、曲库、外部文件骨架/切片或已授权的只读 MCP 工具；禁止任何写入、修改或命令执行。如需实际修改请提示用户切换到「自动」或「Agent」。")
         if (hasWorkspace) appendLine("已挂载工作区：可调 `load_capability(packs=[\"coding\"])` 使用只读浏览、搜索与读取工具。")
         if (skillsIndexLine.isNotBlank()) appendLine("可用技能：$skillsIndexLine")
-        if (mcpIndexLine.isNotBlank()) appendLine("外部 MCP：$mcpIndexLine")
+        if (mcpIndexLine.isNotBlank()) appendLine("已允许联网 / 只读外部 MCP（先调 load_capability 传 mcp:<alias>）：$mcpIndexLine")
     }.trimEnd()
 
     fun buildInstantChatPrompt(persona: AssistantUserProfile, contextSnapshot: String): String = buildString {

@@ -163,8 +163,25 @@ sealed interface AppRoute {
     /** 播放设置 */
     data class PlaybackSettings(val targetSettingId: String? = null) : AppRoute
 
-    /** AI 设置 */
+    /** AI 设置总览 */
     data object AiSettings : AppRoute
+
+    /** AI 设置独立子页分类（走原生路由栈，享页面转场动画与统一顶栏返回键）。 */
+    enum class AiSettingsSection {
+        Providers,
+        ProviderDetail,
+        Models,
+        Features,
+        Extensions,
+        Diagnostics,
+    }
+
+    /** AI 设置独立子页（由总览页 push 进入，与 DSP 音效等二级设置页入口模式一致）。 */
+    data class AiSettingsSubPage(
+        val section: AiSettingsSection,
+        val presetId: String? = null,
+        val targetSettingId: String? = null,
+    ) : AppRoute
 
     /** 独立 AI 助手界面（支持即时问答与全能 Agent 循环） */
     data class AiAssistant(

@@ -542,4 +542,60 @@ class AiConfigManagerTest {
         assertEquals("", reloaded.currentConfig.activePresetId)
         assertTrue(reloaded.currentConfig.customPresets.isEmpty())
     }
+
+    @Test
+    fun testTavilyAndExaMcpPresetsAndWebAccessToggle() {
+        val storage = InMemorySettingsStorage()
+        val manager = AiConfigManager(storage = storage)
+
+        // Tavily 留空 Key 时自动启用 Keyless 头；填入 Key 后自动移除 Keyless 头
+        val tavilyKeyless = McpPresets.tavily()
+        assertEquals("https://mcp.tavily.com/mcp/", tavilyKeyless.serverUrl)
+        assertEquals("tavily", tavilyKeyless.effectiveAlias())
+        assertEquals("keyless", tavilyKeyless.customHeaders[McpPresets.TAVILY_KEYLESS_HEADER])
+        assertEquals(McpServerPreset.TAVILY, tavilyKeyless.preset)
+
+        val tavilyWithKey = McpPresets.tavily(
+            apiKey = "tvly-secret-1234",
+            extraHeaders = mapOf(
+                McpPresets.TAVILY_KEYLESS_HEADER to McpPresets.TAVILY_KEYLESS_VALUE,
+                "x-api-key" to "hdr-secret-9999",
+            ),
+        )
+        assertFalse(tavilyWithKey.customHeaders.containsKey(McpPresets.TAVILY_KEYLESS_HEADER))
+        assertEquals("tvly-secret-1234", tavilyWithKey.authToken)
+        assertEquals("hdr-secret-9999", tavilyWithKey.customHeaders["x-api-key"])
+
+        val exa = McpPresets.exa(apiKey = "")
+        assertEquals("https://mcp.exa.ai/mcp", exa.serverUrl)
+        assertEquals("exa", exa.effectiveAlias())
+        assertEquals(McpServerPreset.EXA, exa.preset)
+
+        // 持久化与读取（含 aiWebAccessEnabled 与自定义头）
+        manager.updateConfig(
+            manager.currentConfig.copy(
+                aiWebAccessEnabled = true,
+                mcpServers = listOf(tavilyWithKey, exa),
+            ),
+        )
+        val reloaded = AiConfigManager(storage = storage)
+        assertTrue(reloaded.currentConfig.aiWebAccessEnabled)
+        assertEquals(2, reloaded.currentConfig.effectiveMcpServers(McpServerScope.AI_SEARCH, respectWebAccess = true).size)
+        assertEquals(2, reloaded.currentConfig.effectiveMcpServers(McpServerScope.ASSISTANT, respectWebAccess = true).size)
+        assertTrue(reloaded.currentConfig.hasAiSearchMcpConfig())
+        assertEquals("hdr-secret-9999", reloaded.currentConfig.mcpServers.first().customHeaders["x-api-key"])
+
+        // 关闭联网总开关后，respectWebAccess=true 必须拦截全部外部联网 MCP，但不丢失已配置列表
+        reloaded.updateConfig(reloaded.currentConfig.copy(aiWebAccessEnabled = false))
+        assertFalse(reloaded.currentConfig.hasAiSearchMcpConfig())
+        assertTrue(reloaded.currentConfig.effectiveMcpServers(McpServerScope.AI_SEARCH, respectWebAccess = true).isEmpty())
+        assertTrue(reloaded.currentConfig.effectiveMcpServers(McpServerScope.ASSISTANT, respectWebAccess = true).isEmpty())
+        assertEquals(2, reloaded.currentConfig.effectiveMcpServers(McpServerScope.AI_SEARCH, respectWebAccess = false).size)
+
+        // 校验内置只读白名单涵盖 Tavily / Exa 核心搜索与抓取工具
+        assertTrue("tavily_search" in McpPresets.KNOWN_READ_ONLY_WEB_TOOLS)
+        assertTrue("tavily_extract" in McpPresets.KNOWN_READ_ONLY_WEB_TOOLS)
+        assertTrue("web_search_exa" in McpPresets.KNOWN_READ_ONLY_WEB_TOOLS)
+        assertTrue("web_fetch_exa" in McpPresets.KNOWN_READ_ONLY_WEB_TOOLS)
+    }
 }

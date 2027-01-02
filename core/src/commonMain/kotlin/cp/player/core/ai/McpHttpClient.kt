@@ -54,6 +54,7 @@ data class McpToolCallResult(
 class McpHttpClient(
     private val serverUrl: String,
     private val authToken: String = "",
+    private val customHeaders: Map<String, String> = emptyMap(),
     private val httpClient: HttpClient = createHttpClient(),
 ) {
     companion object {
@@ -61,7 +62,7 @@ class McpHttpClient(
         private const val CLIENT_NAME = "CPPlayer"
         private const val CLIENT_VERSION = "1.0.0"
         private const val DEFAULT_TIMEOUT_MS = 12_000L
-        private const val CALL_TIMEOUT_MS = 18_000L
+        private const val CALL_TIMEOUT_MS = 25_000L
     }
 
     private val json = Json {
@@ -201,7 +202,22 @@ class McpHttpClient(
     private fun io.ktor.client.request.HttpRequestBuilder.applyCommonHeaders() {
         contentType(ContentType.Application.Json)
         header(HttpHeaders.Accept, "application/json, text/event-stream")
-        if (authToken.isNotBlank()) {
+        var hasCustomAuth = false
+        for ((rawKey, rawValue) in customHeaders) {
+            val key = rawKey.trim()
+            val value = rawValue.trim()
+            if (key.isEmpty() || value.isEmpty()) continue
+            if (key.equals(HttpHeaders.ContentType, ignoreCase = true) ||
+                key.equals(HttpHeaders.Accept, ignoreCase = true)
+            ) {
+                continue
+            }
+            if (key.equals(HttpHeaders.Authorization, ignoreCase = true)) {
+                hasCustomAuth = true
+            }
+            header(key, value)
+        }
+        if (!hasCustomAuth && authToken.isNotBlank()) {
             header(HttpHeaders.Authorization, "Bearer ${authToken.trim()}")
         }
         sessionId?.takeIf { it.isNotBlank() }?.let {
