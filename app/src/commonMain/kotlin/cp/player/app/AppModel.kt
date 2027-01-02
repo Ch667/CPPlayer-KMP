@@ -681,6 +681,7 @@ object AppModel {
     fun syncAudioOutput() {
         runCatching { audioOutput.attachPlatform(backend.platformContext) }
     }
+    internal fun watchOutputSnapshot() = audioOutput.watchOutputSnapshot()
     fun refreshOutputDevices() = audioOutput.refreshDevices()
     fun setPreferredOutputDevice(deviceId: String) = audioOutput.setPreferredOutputDevice(deviceId)
     fun setBtAutoResume(enabled: Boolean) = audioOutput.setBtAutoResume(enabled)

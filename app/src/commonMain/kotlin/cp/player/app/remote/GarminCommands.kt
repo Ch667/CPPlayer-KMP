@@ -2,6 +2,7 @@ package cp.player.app.remote
 
 import cp.player.app.AppModel
 import cp.player.core.BackendResult
+import cp.player.core.playback.AudioOutputDeviceType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -9,6 +10,39 @@ import kotlinx.coroutines.sync.withLock
 /** Local commands. The transport must check user opt-in and paired device before dispatch. */
 internal class GarminCommands {
     private val lock = Mutex()
+    private var routeGeneration = 0L
+    private var choices = emptyMap<String, Pair<String, String>>()
+
+    // Only allow current music sinks. Do not send Android IDs, addresses or profile keys.
+    private fun routes(key: String?): Map<String, Any> {
+        val outputs = AppModel.watchOutputSnapshot().filter {
+            it.id.isNotBlank() && (it.type == AudioOutputDeviceType.BUILTIN_SPEAKER ||
+                (it.isBluetooth && it.type != AudioOutputDeviceType.BLUETOOTH_SCO))
+        }.sortedByDescending { it.isBluetooth }.distinctBy { it.id }.take(6)
+        if (key != null) {
+            val requested = choices[key] ?: return mapOf("error" to "refresh")
+            choices = emptyMap()
+            if (requested.first.isNotEmpty() && outputs.none { it.id == requested.first && it.profileKey == requested.second })
+                return mapOf("error" to "gone")
+            AppModel.setPreferredOutputDevice(requested.first)
+        }
+        val pref = AppModel.preferredOutputDeviceIdFlow.value
+        val rows = outputs.map { it.id to it.profileKey } + listOf("" to "")
+        val names = outputs.mapIndexed { index, d ->
+            if (d.type == AudioOutputDeviceType.BUILTIN_SPEAKER) "手机扬声器"
+            else {
+                val title = d.name.filterNot { it.isSurrogate() || it < ' ' }.trim().take(18).ifBlank { "蓝牙音频" }
+                val battery = d.batteryPercent?.takeIf { it in 0..100 }?.let { "$it% " }.orEmpty()
+                "${index+1} $battery$title"
+            }
+        } + "跟随系统"
+        val n = ++routeGeneration
+        val keys = rows.indices.map { "r$n:$it" }
+        choices = keys.zip(rows).toMap()
+        return mapOf("names" to names, "keys" to keys, "pref" to rows.indexOfFirst { it.first == pref },
+            "speaker" to outputs.indexOfFirst { it.type == AudioOutputDeviceType.BUILTIN_SPEAKER },
+            "bt" to outputs.count { it.isBluetooth })
+    }
     private var owner = ""
     private var playlistIds = emptyMap<String, String>()
     private var generation = 0L
@@ -23,6 +57,8 @@ internal class GarminCommands {
         val player = AppModel.playback
         try {
             when (cmd) {
+                "audioRoutes" -> return@withLock routes(null)
+                "audioPrefer" -> return@withLock routes(key)
                 "toggle" -> player.togglePlayPause()
                 "shuffle" -> player.toggleShuffle()
                 "volumeUp" -> player.setVolume((player.currentVolume + 0.1f).coerceIn(0f, 1f))

@@ -94,6 +94,7 @@ object GarminBridge {
 
     private fun registerDevice(iq: ConnectIQ, device: IQDevice, scope: CoroutineScope, handler: GarminCommands, failure: String) {
 
+        val routeHandler = GarminCommands()
         iq.registerForDeviceEvents(device) { changed, status ->
             if (changed?.deviceIdentifier == device.deviceIdentifier) scope.launch {
                 ui.status = if (status == IQDevice.IQDeviceStatus.CONNECTED) "手表已连接" else "等待手表重新连接"
@@ -113,7 +114,10 @@ object GarminBridge {
                     ui.lastRequest = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date())
                     ui.status = "正在处理手表指令"
                     try {
-                        val reply = withTimeoutOrNull(12000L) { handler.handle(cmd, page, key) }
+                        val reply = withTimeoutOrNull(12000L) {
+                            val target = if (cmd == "audioRoutes" || cmd == "audioPrefer") routeHandler else handler
+                            target.handle(cmd, page, key)
+                        }
                             ?: mapOf("error" to "timeout")
                         ensureActive()
                         iq.sendMessage(device, IQApp(APP), HashMap(reply + ("seq" to seq))) { _, _, status ->

@@ -143,6 +143,11 @@ internal class AppAudioOutputStore(
         }
     }
 
+    fun watchOutputSnapshot(): List<AudioOutputDevice> {
+        monitor.refresh()
+        return monitor.devices.value
+    }
+
     fun refreshDevices() {
         monitor.refresh()
     }
