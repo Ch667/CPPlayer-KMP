@@ -86,6 +86,24 @@ data class LocalServerConfig(
      * 路由级开关，改动即时生效，不重启监听端口。
      */
     val exposeMcp: Boolean = false,
+
+    /**
+     * 是否允许第三方应用通过**蓝牙式快速配对弹窗**（`POST /api/v1/pair/request` 或 6 位配对码）
+     * 申请访问授权。
+     *
+     * **默认关闭**（fail-closed）：开启后，游戏 / 外部应用可发起配对请求，
+     * CPPlayer 弹出 6 位数字比对授权框；用户点击允许后下发按设备独立的 scoped 令牌，
+     * 可随时在设置页调整权限或撤销。路由级开关，改动即时生效。
+     */
+    val allowQuickPairing: Boolean = false,
+
+    /**
+     * 是否允许在 **WiFi / 局域网** 上通过 UDP 发现信标与即时探针（端口 `38087`）广播本机存在。
+     *
+     * **默认关闭**（fail-closed）：信标**绝不包含任何令牌或账号凭据**，仅通告设备名、
+     * 平台、端口与是否开启配对，方便同网段的游戏/工具零配置发现本机 CPPlayer。
+     */
+    val allowLanDiscovery: Boolean = false,
 ) {
 
     /** 本机是否静音（音频只从接收端出）。 */
@@ -121,9 +139,28 @@ data class LocalServerConfig(
     fun mcpUrl(host: String = bindAddress): String = "${baseUrl(host)}/mcp"
 
     /** 某一曲目的流地址（接收端按曲目拉流）。 */
-    fun streamUrlFor(mediaId: String, host: String = bindAddress): String {
-        val base = "${streamUrl(host)}?mediaId=${encodeQuery(mediaId)}"
-        return if (accessToken.isBlank()) base else "$base&token=$accessToken"
+    fun streamUrlFor(mediaId: String, host: String = bindAddress): String =
+        streamUrlFor(mediaId = mediaId, host = host, tokenOverride = null, quality = null)
+
+    /**
+     * 某一曲目的流地址（支持指定独立配对令牌与可选音质）。
+     *
+     * @param tokenOverride 传入 `""` 表示不附带任何令牌（避免把主令牌泄漏给独立配对客户端）；
+     *   传 `null` 表示沿用 [accessToken]。
+     */
+    fun streamUrlFor(
+        mediaId: String,
+        host: String = bindAddress,
+        tokenOverride: String? = null,
+        quality: String? = null,
+    ): String {
+        val params = buildList {
+            add("mediaId=${encodeQuery(mediaId)}")
+            val effectiveToken = tokenOverride ?: accessToken
+            if (effectiveToken.isNotBlank()) add("token=${encodeQuery(effectiveToken)}")
+            if (!quality.isNullOrBlank()) add("quality=${encodeQuery(quality)}")
+        }
+        return "${streamUrl(host)}?${params.joinToString("&")}"
     }
 
     /** 规范化后的接收端基地址（去掉尾部斜杠）。 */
@@ -151,6 +188,8 @@ data class LocalServerConfig(
         const val KEY_EXPOSE_DATA_API = "local_server_expose_data_api"
         const val KEY_ALLOW_REMOTE_CONTROL = "local_server_allow_remote_control"
         const val KEY_EXPOSE_MCP = "local_server_expose_mcp"
+        const val KEY_ALLOW_QUICK_PAIRING = "local_server_allow_quick_pairing"
+        const val KEY_ALLOW_LAN_DISCOVERY = "local_server_allow_lan_discovery"
 
         val PORT_RANGE = 1024..65535
         val BIND_OPTIONS = listOf(BIND_LOOPBACK, BIND_ALL)
@@ -210,6 +249,10 @@ object LocalServerConfigStore {
             ?.toBooleanStrictOrNull() ?: false,
         exposeMcp = settings.getString(LocalServerConfig.KEY_EXPOSE_MCP)
             ?.toBooleanStrictOrNull() ?: false,
+        allowQuickPairing = settings.getString(LocalServerConfig.KEY_ALLOW_QUICK_PAIRING)
+            ?.toBooleanStrictOrNull() ?: false,
+        allowLanDiscovery = settings.getString(LocalServerConfig.KEY_ALLOW_LAN_DISCOVERY)
+            ?.toBooleanStrictOrNull() ?: false,
     )
 
     /** 写入全部字段。 */
@@ -228,6 +271,8 @@ object LocalServerConfigStore {
         settings.putString(LocalServerConfig.KEY_EXPOSE_DATA_API, config.exposeDataApi.toString())
         settings.putString(LocalServerConfig.KEY_ALLOW_REMOTE_CONTROL, config.allowRemoteControl.toString())
         settings.putString(LocalServerConfig.KEY_EXPOSE_MCP, config.exposeMcp.toString())
+        settings.putString(LocalServerConfig.KEY_ALLOW_QUICK_PAIRING, config.allowQuickPairing.toString())
+        settings.putString(LocalServerConfig.KEY_ALLOW_LAN_DISCOVERY, config.allowLanDiscovery.toString())
     }
 
     /** 确保令牌已生成（首次启用时调用），返回生效值。 */

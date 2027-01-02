@@ -101,6 +101,33 @@ object IntegrationCapabilities {
     /** MCP Streamable HTTP 端点（`POST /mcp`）可用，随 `exposeMcp` 变化。 */
     const val MCP = "mcp"
 
+    /** 蓝牙式快速配对授权可用，随 `allowQuickPairing` 变化。 */
+    const val PAIRING = "pairing"
+
+    /** 曲库与个人歌单（`me/playlists`、`library/`）。 */
+    const val LIBRARY = "library"
+
+    /** 歌单详情与曲目分页（`playlists/{mediaId}`）。 */
+    const val PLAYLIST = "playlist"
+
+    /** 专辑详情（`albums/{mediaId}`）。 */
+    const val ALBUM = "album"
+
+    /** 任意曲目歌词（`lyrics/{mediaId}`）。 */
+    const val LYRICS = "lyrics"
+
+    /** 读取当前播放队列（`GET /playback/queue`）。 */
+    const val PLAYBACK_QUEUE_READ = "playbackQueueRead"
+
+    /** 扩展播控（`seek` / `volume` / `mode` / `index`）。 */
+    const val PLAYBACK_EXTENDED = "playbackExtended"
+
+    /** 音频流格式元数据（`GET /stream/info/{mediaId}` / `HEAD /stream`）。 */
+    const val STREAM_INFO = "streamInfo"
+
+    /** 音频后处理权限（CORS 暴露头 + 格式元信息，供 DSP/频谱/混音）。 */
+    const val AUDIO_PROCESS = "audioProcess"
+
     /**
      * 当前配置下真正可用的能力。
      *
@@ -121,6 +148,7 @@ object IntegrationCapabilities {
             add(PLAYBACK_QUEUE)
         }
         if (config.exposeMcp) add(MCP)
+        if (config.allowQuickPairing) add(PAIRING)
     }
 }
 
@@ -344,6 +372,101 @@ data class QueueRequestDto(
     val mediaIds: List<String>,
     val startIndex: Int? = null,
     val mode: String? = null,
+)
+
+// ============ 扩展播控与队列读取 ============
+
+@Serializable
+data class PlaybackQueueDto(
+    val currentIndex: Int,
+    val items: List<TrackDto>,
+)
+
+@Serializable
+data class SeekRequestDto(
+    val positionMs: Long,
+)
+
+@Serializable
+data class VolumeRequestDto(
+    val volume: Float,
+)
+
+@Serializable
+data class PlaybackModeRequestDto(
+    val repeatMode: String? = null,
+    val shuffle: Boolean? = null,
+)
+
+@Serializable
+data class PlayAtRequestDto(
+    val index: Int,
+)
+
+// ============ 曲库 / 歌单 / 专辑 / 歌手 / 推荐 / 歌词 ============
+
+@Serializable
+data class PagedDto<T>(
+    val items: List<T>,
+    val total: Long? = null,
+    val limit: Int,
+    val offset: Int,
+    val hasMore: Boolean = false,
+)
+
+@Serializable
+data class PlaylistSummaryExtDto(
+    val mediaId: String,
+    val id: Long,
+    val name: String,
+    val coverUrl: String?,
+    val trackCount: Int,
+    val creatorName: String?,
+)
+
+@Serializable
+data class AlbumDetailDto(
+    val mediaId: String,
+    val id: Long,
+    val name: String,
+    val artist: String?,
+    val coverUrl: String?,
+    val publishTimeMs: Long?,
+    val company: String?,
+    val description: String?,
+    val tracks: List<TrackDto>,
+)
+
+@Serializable
+data class TrackLyricsDto(
+    val mediaId: String,
+    val title: String?,
+    val artist: String?,
+    val hasWordLevel: Boolean,
+    val ttml: String?,
+    val lrc: String?,
+    val translation: String?,
+    val romanization: String?,
+)
+
+// ============ 音频流元数据（供游戏/DSP 后处理） ============
+
+@Serializable
+data class StreamInfoDto(
+    val mediaId: String,
+    val title: String?,
+    val artist: String?,
+    val album: String?,
+    val durationMs: Long,
+    val codec: String?,
+    val contentType: String,
+    val sizeBytes: Long?,
+    val bitrate: Int?,
+    val qualityLevel: String,
+    val supportsRange: Boolean,
+    val drmProtected: Boolean,
+    val audioProcessAllowed: Boolean,
+    val streamUrl: String?,
 )
 
 // ============ 错误响应 ============

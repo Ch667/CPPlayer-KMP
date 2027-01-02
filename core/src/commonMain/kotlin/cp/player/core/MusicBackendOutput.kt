@@ -39,8 +39,14 @@ internal fun MusicBackend.performApplyOutputConfig(config: LocalServerConfig) {
             // 改它不该重启端口 —— 所以这里不能按开关决定是否挂路由。
             val server = createLocalServer(
                 config = config,
-                integration = createIntegrationRoutes(integrationService),
+                integration = createIntegrationRoutes(
+                    service = integrationService,
+                    pairing = integrationPairing,
+                    activeConfig = { activeOutputConfig },
+                ),
                 activeConfig = { activeOutputConfig },
+                resolveStreamWithQuality = ::resolveStreamTargetWithQuality,
+                pairing = integrationPairing,
                 resolveStreamUrl = ::resolveStreamTarget,
             )
             localServer = server
@@ -64,6 +70,27 @@ internal fun MusicBackend.performApplyOutputConfig(config: LocalServerConfig) {
     }
 
     if (config.enabled && config.pushEnabled) startAutoPush() else stopAutoPush()
+
+    // WiFi / 局域网开放服务发现广播：仅在总开关开启 + 绑定非回环 + 开启局域网发现时运行
+    if (config.enabled && config.allowLanDiscovery && !config.boundToLoopback) {
+        if (integrationDiscovery == null) {
+            val deviceId = cp.player.core.flags.InstallIdentity.getOrCreate(settings)
+            integrationDiscovery = cp.player.core.integration.createIntegrationDiscoveryBroadcaster {
+                val cfg = activeOutputConfig
+                cp.player.core.integration.IntegrationAnnouncement(
+                    deviceId = deviceId,
+                    deviceName = cp.player.core.sync.defaultDeviceName(),
+                    platform = cp.player.core.sync.currentPlatformLabel(),
+                    port = cfg.streamPort,
+                    pairingEnabled = cfg.allowQuickPairing,
+                    ts = cp.player.core.util.currentTimeMillis(),
+                )
+            }
+        }
+        integrationDiscovery?.start()
+    } else {
+        integrationDiscovery?.stop()
+    }
 }
 
 internal suspend fun MusicBackend.performPushCurrentTrack(): PushResult {
@@ -158,18 +185,42 @@ internal fun MusicBackend.stopAutoPush() {
  * mediaId 为空时取当前曲目。音质沿用播放控制器当前等级，
  * SDK 返回的显式请求头只由本机中继转发，不下发给接收端。
  */
-private suspend fun MusicBackend.resolveStreamTarget(mediaId: String?): StreamTarget? {
+private suspend fun MusicBackend.resolveStreamTarget(mediaId: String?): StreamTarget? =
+    resolveStreamTargetWithQuality(mediaId, null)
+
+private suspend fun MusicBackend.resolveStreamTargetWithQuality(
+    mediaId: String?,
+    qualityOverride: String?,
+): StreamTarget? {
     val targetId = mediaId?.takeIf { it.isNotBlank() }
         ?: playbackController.state.value.currentTrack?.id
         ?: return null
-    val level = playbackController.state.value.qualityLevel.ifBlank { "exhigh" }
+    val level = qualityOverride?.takeIf { it.isNotBlank() }
+        ?: playbackController.state.value.qualityLevel.ifBlank { "exhigh" }
     val songUrl = (unifiedSource.getSongUrl(targetId, level) as? BackendResult.Success)?.data
         ?: return null
-    // Encrypted streams cannot be relayed: the receiver has no CDM session
-    // and the local server must never expose ciphertext as a playable URL.
-    if (songUrl.drm != null) return null
+    val durationMs = (unifiedSource.getTrackDetail(targetId) as? BackendResult.Success)
+        ?.data?.durationMs?.takeIf { it > 0L }
+    if (songUrl.drm != null) {
+        return StreamTarget(
+            url = "",
+            codec = songUrl.codec,
+            sizeBytes = songUrl.sizeBytes,
+            durationMs = durationMs,
+            qualityLevel = songUrl.level.ifBlank { level },
+            drmProtected = true,
+        )
+    }
     if (songUrl.url.isBlank()) return null
-    return StreamTarget(url = songUrl.url, headers = songUrl.headers.orEmpty())
+    return StreamTarget(
+        url = songUrl.url,
+        headers = songUrl.headers.orEmpty(),
+        codec = songUrl.codec,
+        sizeBytes = songUrl.sizeBytes,
+        durationMs = durationMs,
+        qualityLevel = songUrl.level.ifBlank { level },
+        drmProtected = false,
+    )
 }
 
 /**

@@ -13,6 +13,12 @@ data class StreamTarget(
     val cookie: String? = null,
     /** Only the headers returned by the SDK resolver; never add the account credential implicitly. */
     val headers: Map<String, String> = emptyMap(),
+    /** Optional metadata for audio post-processing headers & HEAD responses. */
+    val codec: String? = null,
+    val sizeBytes: Long? = null,
+    val durationMs: Long? = null,
+    val qualityLevel: String? = null,
+    val drmProtected: Boolean = false,
 )
 
 /**
@@ -76,6 +82,8 @@ expect fun createLocalServer(
     config: LocalServerConfig,
     integration: cp.player.core.integration.IntegrationRouteMount? = null,
     activeConfig: () -> LocalServerConfig = { config },
+    resolveStreamWithQuality: (suspend (mediaId: String?, quality: String?) -> StreamTarget?)? = null,
+    pairing: cp.player.core.integration.IntegrationPairingManager? = null,
     resolveStreamUrl: suspend (mediaId: String?) -> StreamTarget?,
 ): LocalServer
 

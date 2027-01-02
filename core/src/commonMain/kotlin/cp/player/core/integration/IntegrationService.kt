@@ -62,15 +62,19 @@ class IntegrationService(
 
     // ============ 只读：meta / providers ============
 
-    fun meta(): MetaDto {
+    fun meta(principal: IntegrationPrincipal = IntegrationPrincipal.Master): MetaDto {
         val cfg = config()
         val activeId = activeProviderId()
         val active = availableProviders().firstOrNull { it.id == activeId }
+        val capabilities = when (principal) {
+            IntegrationPrincipal.Master -> IntegrationCapabilities.of(cfg)
+            is IntegrationPrincipal.Paired -> IntegrationScopes.toCapabilities(principal.client.grantedScopes)
+        }
 
         return MetaDto(
             app = INTEGRATION_APP_NAME,
             apiVersion = INTEGRATION_API_VERSION,
-            capabilities = IntegrationCapabilities.of(cfg),
+            capabilities = capabilities,
             provider = active?.let { ProviderRefDto(id = it.id, name = it.name, version = it.version) },
             loggedIn = loggedIn(),
         )
@@ -99,7 +103,10 @@ class IntegrationService(
      * `limit` 是**本机截断**而不是上游分页：`UnifiedMusicSource.search` 没有分页参数，
      * 所以「截断」只能发生在这里。文档必须如实说明，否则集成方会以为拿到了全部结果。
      */
-    suspend fun search(request: SearchRequestDto): IntegrationResult<SearchResponseDto> {
+    suspend fun search(
+        request: SearchRequestDto,
+        tokenOverride: String? = null,
+    ): IntegrationResult<SearchResponseDto> {
         if (request.keywords.isBlank()) {
             return IntegrationResult.Failure(FailureKind.BAD_REQUEST, "keywords 不能为空")
         }
@@ -112,7 +119,7 @@ class IntegrationService(
             return IntegrationResult.Failure(FailureKind.BAD_REQUEST, "limit 必须为正数，实际 $limit")
         }
 
-        val streamFor = streamUrlResolver()
+        val streamFor = streamUrlResolver(tokenOverride = tokenOverride)
 
         return when (val result = source().search(request.keywords, type, null)) {
             is BackendResult.Success -> {
@@ -136,8 +143,10 @@ class IntegrationService(
 
     // ============ 只读：track ============
 
-    suspend fun track(mediaId: String): IntegrationResult<TrackDto> =
-        trackWith(mediaId, streamUrlResolver())
+    suspend fun track(
+        mediaId: String,
+        tokenOverride: String? = null,
+    ): IntegrationResult<TrackDto> = trackWith(mediaId, streamUrlResolver(tokenOverride = tokenOverride))
 
     private suspend fun trackWith(
         mediaId: String,
@@ -159,15 +168,10 @@ class IntegrationService(
 
     // ============ 只读：tracks（批量） ============
 
-    /**
-     * 批量曲目详情。
-     *
-     * 三条语义，都是**避免把批量端点变成放大器**所必需的：
-     * 1. **去重**：重复 id 只向上游请求一次；
-     * 2. **单项失败不整体失败**：响应仍是 200，失败项各自带 error；
-     * 3. **顺序按请求**：集成方按位置取值，不能按上游返回顺序。
-     */
-    suspend fun tracks(mediaIds: List<String>): IntegrationResult<List<TrackBatchItemDto>> {
+    suspend fun tracks(
+        mediaIds: List<String>,
+        tokenOverride: String? = null,
+    ): IntegrationResult<List<TrackBatchItemDto>> {
         if (mediaIds.isEmpty()) {
             return IntegrationResult.Failure(FailureKind.BAD_REQUEST, "mediaIds 不能为空")
         }
@@ -178,7 +182,7 @@ class IntegrationService(
             )
         }
 
-        val streamFor = streamUrlResolver()
+        val streamFor = streamUrlResolver(tokenOverride = tokenOverride)
 
         // 先本机判死格式，合法的才送去上游；全部畸形时一次上游请求都不发
         val invalid = HashMap<String, String>()
@@ -228,11 +232,6 @@ class IntegrationService(
     }
 
     // ============ 只读：playback ============
-
-    fun playback(): PlaybackDto = playbackDto(playbackState().value)
-
-    /** 供事件流复用：把任意状态快照转成 DTO（不读当前值）。 */
-    fun playbackDto(state: PlaybackUiState): PlaybackDto = state.toDto()
 
     fun playbackStates(): StateFlow<PlaybackUiState> = playbackState()
 
@@ -290,13 +289,11 @@ class IntegrationService(
      * 两道开关：`exposeDataApi` 由路由层闸门拦掉；`allowRemoteControl` 是**数据面内部**
      * 的第二道开关，只能在这里判 —— 闸门表达不了「面开了但能力没开」。
      */
-    suspend fun playbackAction(action: String): IntegrationResult<PlaybackDto> {
-        if (!config().allowRemoteControl) {
-            return IntegrationResult.Failure(
-                FailureKind.FACE_DISABLED,
-                "未开放远程播控（allowRemoteControl=false）。集成方只能读，不能改播放状态。",
-            )
-        }
+    suspend fun playbackAction(
+        action: String,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+    ): IntegrationResult<PlaybackDto> {
+        ensureControlAllowed(principal)?.let { return it }
 
         val perform: suspend (IntegrationPlaybackControl) -> Unit = when (action) {
             PlaybackAction.PLAY -> { control -> control.play() }
@@ -314,7 +311,7 @@ class IntegrationService(
         withContext(controlDispatcher) { perform(control) }
 
         // 返回**动作之后**的快照：服务端等动作执行完才返回，集成方不必再打一次 /playback
-        return IntegrationResult.Ok(playback())
+        return IntegrationResult.Ok(playback(principal))
     }
 
     // ============ 写：队列 ============
@@ -325,13 +322,11 @@ class IntegrationService(
      * 校验全部在**动作前**完成：校验失败时队列一点都不能被改动，
      * 否则「第 7 个 id 非法」会留下一个被改了一半的队列。
      */
-    suspend fun playbackQueue(request: QueueRequestDto): IntegrationResult<PlaybackDto> {
-        if (!config().allowRemoteControl) {
-            return IntegrationResult.Failure(
-                FailureKind.FACE_DISABLED,
-                "未开放远程播控（allowRemoteControl=false）。集成方只能读，不能改播放状态。",
-            )
-        }
+    suspend fun playbackQueue(
+        request: QueueRequestDto,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+    ): IntegrationResult<PlaybackDto> {
+        ensureControlAllowed(principal)?.let { return it }
 
         val mode = request.mode ?: QueueMode.REPLACE
         if (mode !in QueueMode.SUPPORTED) {
@@ -373,7 +368,250 @@ class IntegrationService(
         } catch (e: UnsupportedOperationException) {
             return IntegrationResult.Failure(FailureKind.UNSUPPORTED, "当前播放内核不支持队列写入")
         }
-        return IntegrationResult.Ok(playback())
+        return IntegrationResult.Ok(playback(principal))
+    }
+
+    // ============ 只读：扩展曲库 / 歌单 / 专辑 / 歌手 / 歌词 / 队列 / 流信息 ============
+
+    fun playback(principal: IntegrationPrincipal = IntegrationPrincipal.Master): PlaybackDto =
+        playbackDto(playbackState().value, principal)
+
+    fun playbackDto(
+        state: PlaybackUiState,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+    ): PlaybackDto = state.toDto(streamUrlResolver(tokenOverride = tokenOverrideFor(principal)))
+
+    fun playbackQueueRead(
+        tokenOverride: String? = null,
+    ): PlaybackQueueDto {
+        val state = playbackState().value
+        val streamFor = streamUrlResolver(tokenOverride = tokenOverride)
+        val items = state.queue.take(MAX_TRACK_BATCH_SIZE).map { item ->
+            TrackDto(
+                mediaId = item.mediaId,
+                name = item.title,
+                artist = item.artist,
+                album = item.album,
+                coverUrl = item.coverUrl,
+                durationMs = item.durationMs,
+                streamUrl = item.mediaId.takeIf { it.isNotBlank() }?.let(streamFor),
+            )
+        }
+        return PlaybackQueueDto(
+            currentIndex = state.currentIndex,
+            items = items,
+        )
+    }
+
+    suspend fun myPlaylists(limit: Int = 50, offset: Int = 0): IntegrationResult<PagedDto<PlaylistSummaryExtDto>> {
+        val safeLimit = limit.coerceIn(1, 200)
+        val safeOffset = offset.coerceAtLeast(0)
+        val account = when (val acc = source().getCurrentAccount()) {
+            is BackendResult.Success -> acc.data
+            is BackendResult.Unsupported -> return IntegrationResult.Failure(FailureKind.UNSUPPORTED, acc.message)
+            is BackendResult.Error -> return IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, acc.message)
+        }
+        val uid = account.userId?.takeIf { it.isNotBlank() }
+            ?: return IntegrationResult.Failure(FailureKind.UNAUTHORIZED, "当前活跃音源未登录或无用户 ID")
+        val providerId = activeProviderId().orEmpty().ifBlank { "default" }
+        val userMediaId = "$providerId://user/$uid"
+        return when (val res = source().getUserPlaylistPage(userMediaId, safeLimit, safeOffset)) {
+            is BackendResult.Success -> IntegrationResult.Ok(
+                PagedDto(
+                    items = res.data.items.map { it.toExtDto(providerId) },
+                    total = res.data.total,
+                    limit = safeLimit,
+                    offset = safeOffset,
+                    hasMore = res.data.hasMore ?: (res.data.items.size >= safeLimit),
+                ),
+            )
+            is BackendResult.Unsupported -> {
+                // 回退到旧版 getUserPlaylists
+                val uidLong = uid.toLongOrNull()
+                    ?: return IntegrationResult.Failure(FailureKind.UNSUPPORTED, res.message)
+                when (val fallback = source().getUserPlaylists(providerId, uidLong)) {
+                    is BackendResult.Success -> {
+                        val all = fallback.data
+                        val slice = all.drop(safeOffset).take(safeLimit)
+                        IntegrationResult.Ok(
+                            PagedDto(
+                                items = slice.map { it.toExtDto(providerId) },
+                                total = all.size.toLong(),
+                                limit = safeLimit,
+                                offset = safeOffset,
+                                hasMore = safeOffset + slice.size < all.size,
+                            ),
+                        )
+                    }
+                    is BackendResult.Unsupported -> IntegrationResult.Failure(FailureKind.UNSUPPORTED, fallback.message)
+                    is BackendResult.Error -> IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, fallback.message)
+                }
+            }
+            is BackendResult.Error -> IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, res.message)
+        }
+    }
+
+    suspend fun playlistTracks(
+        mediaId: String,
+        limit: Int = 100,
+        offset: Int = 0,
+        tokenOverride: String? = null,
+    ): IntegrationResult<PagedDto<TrackDto>> {
+        validateMediaId(mediaId)?.let { return it }
+        val safeLimit = limit.coerceIn(1, MAX_TRACK_BATCH_SIZE)
+        val safeOffset = offset.coerceAtLeast(0)
+        val streamFor = streamUrlResolver(tokenOverride = tokenOverride)
+        return when (val res = source().getPlaylistTracks(mediaId, safeLimit, safeOffset)) {
+            is BackendResult.Success -> IntegrationResult.Ok(
+                PagedDto(
+                    items = res.data.items.map { it.toDto(streamFor) },
+                    total = res.data.total,
+                    limit = safeLimit,
+                    offset = safeOffset,
+                    hasMore = res.data.hasMore ?: (res.data.items.size >= safeLimit),
+                ),
+            )
+            is BackendResult.Unsupported -> IntegrationResult.Failure(FailureKind.UNSUPPORTED, res.message)
+            is BackendResult.Error -> IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, res.message)
+        }
+    }
+
+    suspend fun albumDetail(
+        mediaId: String,
+        tokenOverride: String? = null,
+    ): IntegrationResult<AlbumDetailDto> {
+        validateMediaId(mediaId)?.let { return it }
+        val providerId = runCatching { CPMediaId.parse(mediaId).providerId }.getOrDefault(activeProviderId().orEmpty())
+        val streamFor = streamUrlResolver(tokenOverride = tokenOverride)
+        return when (val res = source().getAlbumDetail(mediaId)) {
+            is BackendResult.Success -> {
+                val a = res.data
+                val aid = a.resourceId.ifBlank { a.id.toString() }
+                IntegrationResult.Ok(
+                    AlbumDetailDto(
+                        mediaId = "$providerId://album/$aid",
+                        id = a.id,
+                        name = a.name,
+                        artist = a.artistName,
+                        coverUrl = a.coverUrl,
+                        publishTimeMs = a.publishTimeMs,
+                        company = a.company,
+                        description = a.description,
+                        tracks = a.tracks.map { it.toDto(streamFor) },
+                    ),
+                )
+            }
+            is BackendResult.Unsupported -> IntegrationResult.Failure(FailureKind.UNSUPPORTED, res.message)
+            is BackendResult.Error -> IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, res.message)
+        }
+    }
+
+    suspend fun libraryRecent(limit: Int = 50, tokenOverride: String? = null): IntegrationResult<List<TrackDto>> {
+        val safeLimit = limit.coerceIn(1, 200)
+        val streamFor = streamUrlResolver(tokenOverride = tokenOverride)
+        val account = (source().getCurrentAccount() as? BackendResult.Success)?.data
+        val uid = account?.userId
+        if (!uid.isNullOrBlank()) {
+            val res = source().getUserRecords(uid, type = 0, limit = safeLimit)
+            if (res is BackendResult.Success) {
+                return IntegrationResult.Ok(res.data.take(safeLimit).map { it.toDto(streamFor) })
+            }
+            if (res is BackendResult.Unsupported) {
+                return IntegrationResult.Failure(FailureKind.UNSUPPORTED, res.message)
+            }
+            return IntegrationResult.Failure(
+                FailureKind.UPSTREAM_FAILED,
+                (res as BackendResult.Error).message,
+            )
+        }
+        return IntegrationResult.Failure(FailureKind.UNAUTHORIZED, "当前活跃音源未登录或无用户 ID")
+    }
+
+    suspend fun libraryDaily(limit: Int = 30, tokenOverride: String? = null): IntegrationResult<List<TrackDto>> {
+        val safeLimit = limit.coerceIn(1, 100)
+        val streamFor = streamUrlResolver(tokenOverride = tokenOverride)
+        return when (val res = source().getRecommendedSongs(safeLimit)) {
+            is BackendResult.Success -> IntegrationResult.Ok(res.data.take(safeLimit).map { it.toDto(streamFor) })
+            is BackendResult.Unsupported -> IntegrationResult.Failure(FailureKind.UNSUPPORTED, res.message)
+            is BackendResult.Error -> IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, res.message)
+        }
+    }
+
+    suspend fun trackLyrics(mediaId: String): IntegrationResult<TrackLyricsDto> {
+        validateMediaId(mediaId)?.let { return it }
+        val detail = (source().getTrackDetail(mediaId) as? BackendResult.Success)?.data
+        val lyrics = when (val res = source().getLyrics(mediaId)) {
+            is BackendResult.Success -> res.data
+            is BackendResult.Unsupported -> {
+                // 回退到 getLyric 纯文本接口
+                when (val plain = source().getLyric(mediaId)) {
+                    is BackendResult.Success -> cp.player.core.music.TrackLyrics(lrc = plain.data)
+                    is BackendResult.Unsupported -> return IntegrationResult.Failure(FailureKind.UNSUPPORTED, res.message)
+                    is BackendResult.Error -> return IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, plain.message)
+                }
+            }
+            is BackendResult.Error -> return IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, res.message)
+        }
+        return IntegrationResult.Ok(
+            TrackLyricsDto(
+                mediaId = mediaId,
+                title = detail?.name,
+                artist = detail?.artist,
+                hasWordLevel = !lyrics.ttml.isNullOrBlank() || !lyrics.yrc.isNullOrBlank(),
+                ttml = lyrics.ttml,
+                lrc = lyrics.lrc,
+                translation = lyrics.translation,
+                romanization = lyrics.romanization,
+            ),
+        )
+    }
+
+    suspend fun streamInfo(
+        mediaId: String,
+        quality: String? = null,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+        tokenOverride: String? = null,
+    ): IntegrationResult<StreamInfoDto> {
+        validateMediaId(mediaId)?.let { return it }
+        val detail = (source().getTrackDetail(mediaId) as? BackendResult.Success)?.data
+        val effectiveQuality = quality?.takeIf { it.isNotBlank() }
+            ?: playbackState().value.qualityLevel.ifBlank { "exhigh" }
+        val songUrl = when (val res = source().getSongUrl(mediaId, effectiveQuality)) {
+            is BackendResult.Success -> res.data
+            is BackendResult.Unsupported -> return IntegrationResult.Failure(FailureKind.UNSUPPORTED, res.message)
+            is BackendResult.Error -> return IntegrationResult.Failure(FailureKind.UPSTREAM_FAILED, res.message)
+        }
+        val drm = songUrl.drm != null
+        val contentType = guessAudioContentType(songUrl.codec, songUrl.url)
+        val host = resolveAdvertisedHost(config().bindAddress)
+        val streamUrl = if (drm) {
+            null
+        } else {
+            config().streamUrlFor(
+                mediaId = mediaId,
+                host = host,
+                tokenOverride = tokenOverride ?: tokenOverrideFor(principal),
+                quality = quality?.takeIf { it.isNotBlank() },
+            )
+        }
+        return IntegrationResult.Ok(
+            StreamInfoDto(
+                mediaId = mediaId,
+                title = detail?.name,
+                artist = detail?.artist,
+                album = detail?.album,
+                durationMs = detail?.durationMs ?: 0L,
+                codec = songUrl.codec,
+                contentType = contentType,
+                sizeBytes = songUrl.sizeBytes,
+                bitrate = songUrl.bitrate,
+                qualityLevel = songUrl.level.ifBlank { effectiveQuality },
+                supportsRange = !drm,
+                drmProtected = drm,
+                audioProcessAllowed = !drm && principal.allowsScope(IntegrationScopes.STREAM),
+                streamUrl = streamUrl,
+            ),
+        )
     }
 
     // ============ 内部/MCP 扩展播控 ============
@@ -384,53 +622,65 @@ class IntegrationService(
      * MCP 专用播放状态切换（play/pause）。
      * 保持 REST v1 [PlaybackAction.SUPPORTED] 契约不变。
      */
-    internal suspend fun togglePlayback(): IntegrationResult<PlaybackDto> {
-        ensureRemoteControl()?.let { return it }
+    internal suspend fun togglePlayback(
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+    ): IntegrationResult<PlaybackDto> {
+        ensureControlAllowed(principal)?.let { return it }
         val control = playbackControl()
         val currentlyPlaying = playbackState().value.isPlaying
         withContext(controlDispatcher) {
             if (currentlyPlaying) control.pause() else control.play()
         }
-        return IntegrationResult.Ok(playback())
+        return IntegrationResult.Ok(playback(principal))
     }
 
-    internal suspend fun seekTo(positionMs: Long): IntegrationResult<PlaybackDto> {
-        ensureRemoteControl()?.let { return it }
+    internal suspend fun seekTo(
+        positionMs: Long,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+    ): IntegrationResult<PlaybackDto> {
+        ensureControlAllowed(principal)?.let { return it }
         if (positionMs < 0L) {
             return IntegrationResult.Failure(FailureKind.BAD_REQUEST, "positionMs 不能为负数，收到 $positionMs")
         }
         val durationMs = playbackState().value.durationMs
         val target = if (durationMs > 0L) positionMs.coerceAtMost(durationMs) else positionMs
         val control = playbackControl()
-        return runControlAction("seekTo") { control.seekTo(target) }
+        return runControlAction("seekTo", principal) { control.seekTo(target) }
     }
 
-    internal suspend fun setVolume(volume: Float): IntegrationResult<PlaybackDto> {
-        ensureRemoteControl()?.let { return it }
+    internal suspend fun setVolume(
+        volume: Float,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+    ): IntegrationResult<PlaybackDto> {
+        ensureControlAllowed(principal)?.let { return it }
         if (volume.isNaN() || volume < 0f || volume > 1f) {
             return IntegrationResult.Failure(FailureKind.BAD_REQUEST, "volume 必须在 0.0..1.0 之间，收到 $volume")
         }
         val control = playbackControl()
-        return runControlAction("setVolume") { control.setVolume(volume) }
+        return runControlAction("setVolume", principal) { control.setVolume(volume) }
     }
 
     internal suspend fun setPlaybackMode(
         repeatMode: RepeatMode?,
         shuffle: Boolean?,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
     ): IntegrationResult<PlaybackDto> {
-        ensureRemoteControl()?.let { return it }
+        ensureControlAllowed(principal)?.let { return it }
         if (repeatMode == null && shuffle == null) {
             return IntegrationResult.Failure(FailureKind.BAD_REQUEST, "repeatMode 与 shuffle 至少需提供一个")
         }
         val control = playbackControl()
-        return runControlAction("setPlaybackMode") {
+        return runControlAction("setPlaybackMode", principal) {
             repeatMode?.let { control.setRepeatMode(it) }
             shuffle?.let { control.setShuffle(it) }
         }
     }
 
-    internal suspend fun playAt(index: Int): IntegrationResult<PlaybackDto> {
-        ensureRemoteControl()?.let { return it }
+    internal suspend fun playAt(
+        index: Int,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+    ): IntegrationResult<PlaybackDto> {
+        ensureControlAllowed(principal)?.let { return it }
         val queueSize = playbackState().value.queue.size
         if (index !in 0 until queueSize) {
             return IntegrationResult.Failure(
@@ -439,11 +689,11 @@ class IntegrationService(
             )
         }
         val control = playbackControl()
-        return runControlAction("playAt") { control.playAt(index) }
+        return runControlAction("playAt", principal) { control.playAt(index) }
     }
 
-    private fun ensureRemoteControl(): IntegrationResult.Failure? =
-        if (!config().allowRemoteControl) {
+    private fun ensureControlAllowed(principal: IntegrationPrincipal): IntegrationResult.Failure? = when (principal) {
+        IntegrationPrincipal.Master -> if (!config().allowRemoteControl) {
             IntegrationResult.Failure(
                 FailureKind.FACE_DISABLED,
                 "未开放远程播控（allowRemoteControl=false）。请在设置「外部访问」中开启「允许远程控制播放」。",
@@ -451,9 +701,19 @@ class IntegrationService(
         } else {
             null
         }
+        is IntegrationPrincipal.Paired -> if (!principal.client.hasScope(IntegrationScopes.CONTROL)) {
+            IntegrationResult.Failure(
+                FailureKind.FACE_DISABLED,
+                "该设备未被授予远程播控权限（control）。请在 CPPlayer 设置页中调整权限。",
+            )
+        } else {
+            null
+        }
+    }
 
     private suspend fun runControlAction(
         name: String,
+        principal: IntegrationPrincipal = IntegrationPrincipal.Master,
         block: suspend () -> Unit,
     ): IntegrationResult<PlaybackDto> {
         try {
@@ -461,10 +721,19 @@ class IntegrationService(
         } catch (_: UnsupportedOperationException) {
             return IntegrationResult.Failure(FailureKind.UNSUPPORTED, "当前播放内核不支持 $name")
         }
-        return IntegrationResult.Ok(playback())
+        return IntegrationResult.Ok(playback(principal))
     }
 
     // ============ 内部 ============
+
+    /**
+     * 对已配对设备返回 `""`，防止把主令牌泄漏给独立配对客户端；
+     * 若调用方在 HTTP 层显式提供了自己的设备令牌，则由调用方传入 `tokenOverride`。
+     */
+    private fun tokenOverrideFor(principal: IntegrationPrincipal): String? = when (principal) {
+        IntegrationPrincipal.Master -> null
+        is IntegrationPrincipal.Paired -> ""
+    }
 
     /**
      * 本机流地址解析器。
@@ -472,12 +741,12 @@ class IntegrationService(
      * **绝不能**下发上游签名 URL 或 cookie —— 只给本机 `/stream`，由服务端负责带上
      * 凭据去上游取字节。这是「响应里永远不会出现上游凭据」这条纪律的落点。
      */
-    private fun streamUrlResolver(): (String) -> String {
+    private fun streamUrlResolver(tokenOverride: String? = null): (String) -> String {
         val cfg = config()
         // 绑定 0.0.0.0 时要广播成**真实网卡地址**：0.0.0.0 不是可连接地址，
         // 把它下发下去，集成方拿到的是一个自己连不上的 URL。
         val host = resolveAdvertisedHost(cfg.bindAddress)
-        return { mediaId -> cfg.streamUrlFor(mediaId, host) }
+        return { mediaId -> cfg.streamUrlFor(mediaId, host, tokenOverride = tokenOverride) }
     }
 
     /** @return 非法时返回失败结果，合法时返回 null。 */
@@ -506,14 +775,42 @@ class IntegrationService(
     private fun <T> List<T>.truncated(limit: Int?): List<T> =
         if (limit == null || limit >= size) this else take(limit)
 
-    private fun PlaybackUiState.toDto(): PlaybackDto = PlaybackDto(
+    private fun PlaybackUiState.toDto(streamFor: (String) -> String = streamUrlResolver()): PlaybackDto = PlaybackDto(
         isPlaying = isPlaying,
         positionMs = positionMs,
         currentIndex = currentIndex,
         qualityLevel = qualityLevel,
-        currentTrack = currentTrack?.toDto(streamUrlResolver()),
+        currentTrack = currentTrack?.toDto(streamFor),
         queueLength = queue.size,
     )
+
+    private fun PlaylistSummary.toExtDto(providerId: String): PlaylistSummaryExtDto {
+        val pid = resourceId.ifBlank { id.toString() }
+        return PlaylistSummaryExtDto(
+            mediaId = "$providerId://playlist/$pid",
+            id = id,
+            name = name,
+            coverUrl = coverUrl,
+            trackCount = trackCount,
+            creatorName = creatorName,
+        )
+    }
+
+    private fun guessAudioContentType(codec: String?, url: String): String {
+        val norm = codec?.trim()?.lowercase().orEmpty()
+        val ext = url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
+        return when {
+            norm.contains("flac") || ext == "flac" -> "audio/flac"
+            norm.contains("wav") || norm.contains("pcm") || ext == "wav" -> "audio/wav"
+            norm.contains("ogg") || norm.contains("vorbis") || ext == "ogg" -> "audio/ogg"
+            norm.contains("opus") || ext == "opus" -> "audio/opus"
+            norm.contains("aac") || ext == "aac" -> "audio/aac"
+            norm.contains("alac") || norm.contains("m4a") || norm.contains("mp4") ||
+                ext == "m4a" || ext == "mp4" -> "audio/mp4"
+            norm.contains("ape") || ext == "ape" -> "audio/x-ape"
+            else -> "audio/mpeg"
+        }
+    }
 
     private fun TrackSummary.toDto(streamFor: (String) -> String): TrackDto = TrackDto(
         mediaId = id,

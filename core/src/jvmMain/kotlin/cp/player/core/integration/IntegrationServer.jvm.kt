@@ -1,10 +1,13 @@
 package cp.player.core.integration
 
+import cp.player.core.control.LocalServerConfig
+import cp.player.core.playback.RepeatMode
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.withCharset
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.plugins.origin
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
@@ -25,109 +28,415 @@ import kotlinx.serialization.json.Json
 /**
  * 数据面路由的 JVM 实现（Android 与 Desktop 共用 `jvmMain`）。
  *
- * ### 路由
- * ```
- * GET  /api/v1/meta                版本协商 + 能力清单
- * GET  /api/v1/providers           已加载音源
- * POST /api/v1/search              搜索
- * GET  /api/v1/tracks/{mediaId}    单曲详情（mediaId 需 URL 编码）
- * POST /api/v1/tracks/batch        批量曲目详情
- * GET  /api/v1/playback            播放状态（只读）
- * POST /api/v1/playback/{action}   播控（写；需 allowRemoteControl）
- * GET  /api/v1/events              播放状态事件流（SSE）
- * ```
- *
- * ### 职责边界
- * 这一层**只做** HTTP 解析 / 鉴权 / JSON 编解码 / 状态码；
- * 所有业务判断都在 [IntegrationService] 里。
- *
- * ### 为什么是独立类而不是塞进 `KtorLocalServer`
- * `KtorLocalServer` 的职责是「字节流转发」。把 JSON 路由塞进去会让它同时承担两件事，
- * 而这两件事的变更节奏完全不同（转发策略 vs 对外契约）。
- * 因此它只多一个「挂载点」，路由定义留在本文件。
- *
- * ### 为什么开关不能是构造期参数
- * `exposeDataApi` 是**路由级**开关，改了不该重启监听端口。
- * 所以闸门由宿主按请求实时读取配置后判定（见 [mountInto] 的 `gate`）。
+ * 同时支持：
+ * - 主令牌（遵循 `exposeDataApi` / `allowRemoteControl` / `exposeMcp` 开关）
+ * - 蓝牙式快速配对下发的独立设备令牌（遵循每设备独立的 `grantedScopes`）
  */
 internal class KtorIntegrationRoutes(
     private val service: IntegrationService,
+    private val pairing: IntegrationPairingManager? = null,
+    private val activeConfig: (() -> LocalServerConfig)? = null,
 ) : KtorIntegrationRoutesHandle {
 
     private val mcpHandler = IntegrationMcpHandler(service)
 
-    /**
-     * 把数据面与 MCP 路由挂进宿主引擎的 `routing { }`。
-     *
-     * @param gate 由宿主提供的数据面闸门。它持有「实时配置读取器」并按
-     *   [decideDataApiGate] 判定；返回 `false` 表示**已经自行响应**过，
-     *   路由处理器必须立即返回，不能再写响应体。
-     * @param mcpGate 由宿主提供的 MCP 面闸门，按 [decideMcpGate] 判定。
-     */
     override fun mountInto(
         routing: Routing,
         gate: suspend (ApplicationCall) -> Boolean,
         mcpGate: suspend (ApplicationCall) -> Boolean,
     ) {
+        val cfgProvider = activeConfig ?: { LocalServerConfig(exposeDataApi = true) }
+
+        suspend fun ApplicationCall.authorizePrincipal(
+            requiredAnyScopes: Array<String>? = null,
+        ): IntegrationPrincipal? {
+            if (activeConfig == null) {
+                return if (gate(this)) IntegrationPrincipal.Master else null
+            }
+            val bearer = parseBearerToken(request.headers[HttpHeaders.Authorization])
+            val query = request.queryParameters["token"]
+            val remote = request.origin.remoteAddress
+            val decision = resolveDataApiAuth(
+                config = cfgProvider(),
+                pairing = pairing,
+                bearerToken = bearer,
+                queryToken = query,
+                remoteAddress = remote,
+            )
+            return when (decision) {
+                is IntegrationAuthDecision.Allow -> {
+                    val principal = decision.principal
+                    if (requiredAnyScopes != null && requiredAnyScopes.isNotEmpty() &&
+                        !principal.allowsAnyScope(*requiredAnyScopes)
+                    ) {
+                        respondIntegrationError(
+                            HttpStatusCode.Forbidden,
+                            ApiErrorCodes.FACE_DISABLED,
+                            "当前设备缺少所需权限：${requiredAnyScopes.joinToString(" / ")}",
+                        )
+                        null
+                    } else {
+                        principal
+                    }
+                }
+                is IntegrationAuthDecision.Deny -> {
+                    val status = when (decision.gate) {
+                        IntegrationGate.FACE_DISABLED -> HttpStatusCode.Forbidden
+                        IntegrationGate.UNAUTHORIZED -> HttpStatusCode.Unauthorized
+                        IntegrationGate.ALLOW -> HttpStatusCode.Forbidden
+                    }
+                    val code = when (decision.gate) {
+                        IntegrationGate.FACE_DISABLED -> ApiErrorCodes.FACE_DISABLED
+                        IntegrationGate.UNAUTHORIZED -> ApiErrorCodes.UNAUTHORIZED
+                        IntegrationGate.ALLOW -> ApiErrorCodes.FACE_DISABLED
+                    }
+                    respondIntegrationError(status, code, decision.message)
+                    null
+                }
+            }
+        }
+
+        fun ApplicationCall.callerTokenOverride(principal: IntegrationPrincipal): String? = when (principal) {
+            IntegrationPrincipal.Master -> null
+            is IntegrationPrincipal.Paired ->
+                parseBearerToken(request.headers[HttpHeaders.Authorization])
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: request.queryParameters["token"]
+                    ?: ""
+        }
+
+        suspend fun ApplicationCall.authorizeMcpPrincipal(): Boolean {
+            if (pairing != null) {
+                val bearer = parseBearerToken(request.headers[HttpHeaders.Authorization])
+                val query = request.queryParameters["token"]
+                return when (val decision = resolveMcpAuth(cfgProvider(), pairing, bearer, query, request.origin.remoteAddress)) {
+                    is IntegrationAuthDecision.Allow -> true
+                    is IntegrationAuthDecision.Deny -> {
+                        val status = if (decision.gate == IntegrationGate.FACE_DISABLED) {
+                            HttpStatusCode.Forbidden
+                        } else {
+                            HttpStatusCode.Unauthorized
+                        }
+                        val code = if (decision.gate == IntegrationGate.FACE_DISABLED) {
+                            ApiErrorCodes.FACE_DISABLED
+                        } else {
+                            ApiErrorCodes.UNAUTHORIZED
+                        }
+                        respondIntegrationError(status, code, decision.message)
+                        false
+                    }
+                }
+            }
+            return mcpGate(this)
+        }
+
+        // ============ 发现与蓝牙式快速配对 ============
+
+        val infoHandler: suspend (ApplicationCall) -> Unit = { call ->
+            val cfg = cfgProvider()
+            val mgr = pairing
+            if (mgr != null) {
+                call.respondIntegrationJson(
+                    IntegrationJson.encodeToString(PairingInfoDto.serializer(), mgr.info(cfg)),
+                )
+            } else {
+                call.respondIntegrationJson(
+                    IntegrationJson.encodeToString(
+                        PairingInfoDto.serializer(),
+                        PairingInfoDto(
+                            deviceName = INTEGRATION_APP_NAME,
+                            platform = "desktop",
+                            pairingEnabled = false,
+                            lanDiscoveryEnabled = false,
+                            requiresToken = cfg.requiresToken,
+                        ),
+                    ),
+                )
+            }
+        }
+
+        routing.get(IntegrationRoutes.PAIR_INFO) { infoHandler(call) }
+
+        routing.post(IntegrationRoutes.PAIR_REQUEST) {
+            val mgr = pairing ?: run {
+                call.respondIntegrationError(
+                    HttpStatusCode.Forbidden,
+                    ApiErrorCodes.FACE_DISABLED,
+                    "当前实例未启用快速配对",
+                )
+                return@post
+            }
+            if (!cfgProvider().allowQuickPairing) {
+                call.respondIntegrationError(
+                    HttpStatusCode.Forbidden,
+                    ApiErrorCodes.FACE_DISABLED,
+                    "快速配对未开放（local_server_allow_quick_pairing = false）",
+                )
+                return@post
+            }
+            val req = call.receiveJson(PairingRequestDto.serializer()) ?: return@post
+            val remote = call.request.origin.remoteAddress
+            val isLoopback = isLoopbackAddress(remote)
+            when (val outcome = mgr.createRequest(req, remoteAddress = remote, isLoopback = isLoopback)) {
+                is IntegrationResult.Ok -> call.respondText(
+                    text = IntegrationJson.encodeToString(PairingRequestResponseDto.serializer(), outcome.value),
+                    contentType = ContentType.Application.Json,
+                    status = HttpStatusCode.Accepted,
+                )
+                is IntegrationResult.Failure -> call.respondIntegrationError(
+                    status = HttpStatusCode.fromValue(outcome.kind.httpStatus),
+                    code = outcome.kind.errorCode,
+                    message = outcome.message,
+                )
+            }
+        }
+
+        routing.get(IntegrationRoutes.PAIR_STATUS) {
+            val mgr = pairing ?: run {
+                call.respondIntegrationError(
+                    HttpStatusCode.Forbidden,
+                    ApiErrorCodes.FACE_DISABLED,
+                    "当前实例未启用快速配对",
+                )
+                return@get
+            }
+            val requestId = call.parameters["requestId"].orEmpty()
+            val pollToken = parseBearerToken(call.request.headers[HttpHeaders.Authorization])
+                ?: call.request.queryParameters["pollToken"]
+            call.respondOutcome(mgr.pollStatus(requestId, pollToken), PairingStatusResponseDto.serializer())
+        }
+
+        routing.post(IntegrationRoutes.PAIR_BY_CODE) {
+            val mgr = pairing ?: run {
+                call.respondIntegrationError(
+                    HttpStatusCode.Forbidden,
+                    ApiErrorCodes.FACE_DISABLED,
+                    "当前实例未启用快速配对",
+                )
+                return@post
+            }
+            if (!cfgProvider().allowQuickPairing) {
+                call.respondIntegrationError(
+                    HttpStatusCode.Forbidden,
+                    ApiErrorCodes.FACE_DISABLED,
+                    "快速配对未开放（local_server_allow_quick_pairing = false）",
+                )
+                return@post
+            }
+            val req = call.receiveJson(PairingByCodeRequestDto.serializer()) ?: return@post
+            val remote = call.request.origin.remoteAddress
+            val outcome = mgr.pairByCode(req, remoteAddress = remote, isLoopback = isLoopbackAddress(remote))
+            call.respondOutcome(outcome, PairingStatusResponseDto.serializer())
+        }
+
+        routing.post(IntegrationRoutes.PAIR_REVOKE) {
+            val principal = call.authorizePrincipal() ?: return@post
+            when (principal) {
+                is IntegrationPrincipal.Paired -> {
+                    pairing?.revokeClient(principal.client.clientId)
+                    call.respondIntegrationJson("""{"revoked":true}""")
+                }
+                IntegrationPrincipal.Master -> call.respondIntegrationError(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorCodes.BAD_REQUEST,
+                    "主令牌不支持自撤销，请在 CPPlayer 设置页重新生成令牌",
+                )
+            }
+        }
+
+        // ============ 基础元数据 / 音源 / 搜索 / 曲目 ============
+
         routing.get(IntegrationRoutes.META) {
-            if (!gate(call)) return@get
-            call.respondIntegrationJson(IntegrationJson.encodeToString(MetaDto.serializer(), service.meta()))
+            val principal = call.authorizePrincipal() ?: return@get
+            call.respondIntegrationJson(
+                IntegrationJson.encodeToString(MetaDto.serializer(), service.meta(principal)),
+            )
         }
 
         routing.get(IntegrationRoutes.PROVIDERS) {
-            if (!gate(call)) return@get
+            call.authorizePrincipal(arrayOf(IntegrationScopes.CATALOG, IntegrationScopes.LIBRARY)) ?: return@get
             call.respondIntegrationJson(
                 IntegrationJson.encodeToString(ProvidersDto.serializer(), service.providers()),
             )
         }
 
         routing.post(IntegrationRoutes.SEARCH) {
-            if (!gate(call)) return@post
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CATALOG)) ?: return@post
             val request = call.receiveJson(SearchRequestDto.serializer()) ?: return@post
-            call.respondOutcome(service.search(request), SearchResponseDto.serializer())
+            call.respondOutcome(
+                service.search(request, call.callerTokenOverride(principal)),
+                SearchResponseDto.serializer(),
+            )
         }
 
         routing.get(IntegrationRoutes.TRACK) {
-            if (!gate(call)) return@get
-            // Ktor 已对路径参数做过 percent-decoding，这里拿到的是原始 mediaId
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CATALOG)) ?: return@get
             val mediaId = call.parameters["mediaId"].orEmpty()
-            call.respondOutcome(service.track(mediaId), TrackDto.serializer())
+            call.respondOutcome(
+                service.track(mediaId, call.callerTokenOverride(principal)),
+                TrackDto.serializer(),
+            )
         }
 
         routing.post(IntegrationRoutes.TRACK_BATCH) {
-            if (!gate(call)) return@post
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CATALOG)) ?: return@post
             val request = call.receiveJson(TrackBatchRequestDto.serializer()) ?: return@post
-            call.respondOutcome(service.tracks(request.mediaIds), ListSerializer(TrackBatchItemDto.serializer()))
+            call.respondOutcome(
+                service.tracks(request.mediaIds, call.callerTokenOverride(principal)),
+                ListSerializer(TrackBatchItemDto.serializer()),
+            )
         }
 
+        // ============ 曲库 / 歌单 / 专辑 / 歌手 / 推荐 / 歌词 ============
+
+        routing.get(IntegrationRoutes.ME_PLAYLISTS) {
+            call.authorizePrincipal(arrayOf(IntegrationScopes.LIBRARY)) ?: return@get
+            val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 50
+            val offset = call.request.queryParameters["offset"]?.toIntOrNull() ?: 0
+            call.respondOutcome(
+                service.myPlaylists(limit, offset),
+                PagedDto.serializer(PlaylistSummaryExtDto.serializer()),
+            )
+        }
+
+        routing.get(IntegrationRoutes.PLAYLIST_TRACKS) {
+            val principal = call.authorizePrincipal(
+                arrayOf(IntegrationScopes.LIBRARY, IntegrationScopes.CATALOG),
+            ) ?: return@get
+            val mediaId = call.parameters["mediaId"].orEmpty()
+            val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 100
+            val offset = call.request.queryParameters["offset"]?.toIntOrNull() ?: 0
+            call.respondOutcome(
+                service.playlistTracks(mediaId, limit, offset, call.callerTokenOverride(principal)),
+                PagedDto.serializer(TrackDto.serializer()),
+            )
+        }
+
+        routing.get(IntegrationRoutes.ALBUM_DETAIL) {
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CATALOG)) ?: return@get
+            val mediaId = call.parameters["mediaId"].orEmpty()
+            call.respondOutcome(
+                service.albumDetail(mediaId, call.callerTokenOverride(principal)),
+                AlbumDetailDto.serializer(),
+            )
+        }
+
+        routing.get(IntegrationRoutes.LIBRARY_RECENT) {
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.LIBRARY)) ?: return@get
+            val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 50
+            call.respondOutcome(
+                service.libraryRecent(limit, call.callerTokenOverride(principal)),
+                ListSerializer(TrackDto.serializer()),
+            )
+        }
+
+        routing.get(IntegrationRoutes.LIBRARY_DAILY) {
+            val principal = call.authorizePrincipal(
+                arrayOf(IntegrationScopes.LIBRARY, IntegrationScopes.CATALOG),
+            ) ?: return@get
+            val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 30
+            call.respondOutcome(
+                service.libraryDaily(limit, call.callerTokenOverride(principal)),
+                ListSerializer(TrackDto.serializer()),
+            )
+        }
+
+        routing.get(IntegrationRoutes.TRACK_LYRICS) {
+            call.authorizePrincipal(arrayOf(IntegrationScopes.PLAYBACK, IntegrationScopes.CATALOG)) ?: return@get
+            val mediaId = call.parameters["mediaId"].orEmpty()
+            call.respondOutcome(service.trackLyrics(mediaId), TrackLyricsDto.serializer())
+        }
+
+        // ============ 音频流元数据（供游戏/DSP 后处理） ============
+
+        routing.get(IntegrationRoutes.STREAM_INFO) {
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.STREAM)) ?: return@get
+            val mediaId = call.parameters["mediaId"].orEmpty()
+            val quality = call.request.queryParameters["quality"]
+            call.respondOutcome(
+                service.streamInfo(
+                    mediaId = mediaId,
+                    quality = quality,
+                    principal = principal,
+                    tokenOverride = call.callerTokenOverride(principal),
+                ),
+                StreamInfoDto.serializer(),
+            )
+        }
+
+        // ============ 播放状态与播控 ============
+
         routing.get(IntegrationRoutes.PLAYBACK) {
-            if (!gate(call)) return@get
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.PLAYBACK)) ?: return@get
             call.respondIntegrationJson(
-                IntegrationJson.encodeToString(PlaybackDto.serializer(), service.playback()),
+                IntegrationJson.encodeToString(PlaybackDto.serializer(), service.playback(principal)),
             )
         }
 
         routing.get(IntegrationRoutes.PLAYBACK_LYRICS) {
-            if (!gate(call)) return@get
+            call.authorizePrincipal(arrayOf(IntegrationScopes.PLAYBACK)) ?: return@get
             call.respondOutcome(service.playbackLyrics(), PlaybackLyricsDto.serializer())
         }
 
+        routing.get(IntegrationRoutes.PLAYBACK_QUEUE_GET) {
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.PLAYBACK)) ?: return@get
+            call.respondIntegrationJson(
+                IntegrationJson.encodeToString(
+                    PlaybackQueueDto.serializer(),
+                    service.playbackQueueRead(call.callerTokenOverride(principal)),
+                ),
+            )
+        }
+
         routing.post(IntegrationRoutes.PLAYBACK_QUEUE) {
-            if (!gate(call)) return@post
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CONTROL)) ?: return@post
             val request = call.receiveJson(QueueRequestDto.serializer()) ?: return@post
-            call.respondOutcome(service.playbackQueue(request), PlaybackDto.serializer())
+            call.respondOutcome(service.playbackQueue(request, principal), PlaybackDto.serializer())
+        }
+
+        routing.post(IntegrationRoutes.PLAYBACK_SEEK) {
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CONTROL)) ?: return@post
+            val request = call.receiveJson(SeekRequestDto.serializer()) ?: return@post
+            call.respondOutcome(service.seekTo(request.positionMs, principal), PlaybackDto.serializer())
+        }
+
+        routing.post(IntegrationRoutes.PLAYBACK_VOLUME) {
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CONTROL)) ?: return@post
+            val request = call.receiveJson(VolumeRequestDto.serializer()) ?: return@post
+            call.respondOutcome(service.setVolume(request.volume, principal), PlaybackDto.serializer())
+        }
+
+        routing.post(IntegrationRoutes.PLAYBACK_MODE) {
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CONTROL)) ?: return@post
+            val request = call.receiveJson(PlaybackModeRequestDto.serializer()) ?: return@post
+            val repeat = request.repeatMode?.trim()?.uppercase()?.let { raw ->
+                RepeatMode.entries.firstOrNull { it.name == raw } ?: run {
+                    call.respondIntegrationError(
+                        HttpStatusCode.BadRequest,
+                        ApiErrorCodes.BAD_REQUEST,
+                        "不支持的 repeatMode：$raw。可用：${RepeatMode.entries.joinToString(", ") { it.name }}",
+                    )
+                    return@post
+                }
+            }
+            call.respondOutcome(service.setPlaybackMode(repeat, request.shuffle, principal), PlaybackDto.serializer())
+        }
+
+        routing.post(IntegrationRoutes.PLAYBACK_INDEX) {
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CONTROL)) ?: return@post
+            val request = call.receiveJson(PlayAtRequestDto.serializer()) ?: return@post
+            call.respondOutcome(service.playAt(request.index, principal), PlaybackDto.serializer())
         }
 
         routing.post(IntegrationRoutes.PLAYBACK_ACTION) {
-            if (!gate(call)) return@post
-            // Ktor 已对路径参数做过 percent-decoding
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.CONTROL)) ?: return@post
             val action = call.parameters["action"].orEmpty()
-            call.respondOutcome(service.playbackAction(action), PlaybackDto.serializer())
+            call.respondOutcome(service.playbackAction(action, principal), PlaybackDto.serializer())
         }
 
         routing.get(IntegrationRoutes.EVENTS) {
-            if (!gate(call)) return@get
-            call.streamPlaybackEvents(service)
+            val principal = call.authorizePrincipal(arrayOf(IntegrationScopes.PLAYBACK)) ?: return@get
+            call.streamPlaybackEvents(service, principal)
         }
 
         routing.get(STAGE_ROUTE_PATH) {
@@ -141,7 +450,7 @@ internal class KtorIntegrationRoutes(
 
         // ---- MCP Streamable HTTP（无状态） ----
         routing.post(IntegrationRoutes.MCP) {
-            if (!mcpGate(call)) return@post
+            if (!call.authorizeMcpPrincipal()) return@post
             val body = runCatching { call.receiveText() }.getOrNull().orEmpty()
             when (val response = mcpHandler.handle(body)) {
                 is McpHttpResponse.Accepted -> call.respondText("", status = HttpStatusCode.Accepted)
@@ -154,7 +463,7 @@ internal class KtorIntegrationRoutes(
         }
 
         routing.get(IntegrationRoutes.MCP) {
-            if (!mcpGate(call)) return@get
+            if (!call.authorizeMcpPrincipal()) return@get
             call.response.header(HttpHeaders.Allow, "POST, OPTIONS")
             call.respondIntegrationError(
                 HttpStatusCode.MethodNotAllowed,
@@ -164,7 +473,7 @@ internal class KtorIntegrationRoutes(
         }
 
         routing.delete(IntegrationRoutes.MCP) {
-            if (!mcpGate(call)) return@delete
+            if (!call.authorizeMcpPrincipal()) return@delete
             call.response.header(HttpHeaders.Allow, "POST, OPTIONS")
             call.respondIntegrationError(
                 HttpStatusCode.MethodNotAllowed,
@@ -175,12 +484,13 @@ internal class KtorIntegrationRoutes(
     }
 }
 
+private fun isLoopbackAddress(address: String): Boolean {
+    val norm = address.trim().lowercase()
+    return norm == "127.0.0.1" || norm == "::1" || norm == "0:0:0:0:0:0:0:1" || norm == "localhost"
+}
+
 /**
  * 宿主（`cp.player.core.control`）可见的内部视图。
- *
- * 宿主只需要知道「挂载」这一个动作，不需要知道 DTO、闸门与状态码怎么定；
- * 反过来 `commonMain` 也不能看到 [Routing]，因为 `ktor-server-*` 只在 `jvmMain` 声明。
- * 这个内部接口就是那道缝。
  */
 internal interface KtorIntegrationRoutesHandle : IntegrationRouteMount {
     fun mountInto(
@@ -190,22 +500,12 @@ internal interface KtorIntegrationRoutesHandle : IntegrationRouteMount {
     )
 }
 
-/**
- * 数据面的 JSON 配置。
- *
- * - 显式打开 `encodeDefaults`：kotlinx 默认会**静默丢弃**「值等于默认值」的字段，
- *   集成方会以为字段不存在。契约里字段必须稳定出现。
- * - `ignoreUnknownKeys`：请求方向要**宽容**。v2 的客户端给 v1 服务端多发一个字段
- *   不该报 400 —— 这是 v1 内「只做加法」得以成立的另一半（服务端只做加法的同时，
- *   也要容忍客户端先跑）。
- */
 internal val IntegrationJson: Json = Json {
     encodeDefaults = true
     explicitNulls = true
     ignoreUnknownKeys = true
 }
 
-/** 按统一错误形态 `{ "error": { "code", "message" } }` 响应。 */
 internal suspend fun ApplicationCall.respondIntegrationError(
     status: HttpStatusCode,
     code: String,
@@ -221,12 +521,10 @@ internal suspend fun ApplicationCall.respondIntegrationError(
     )
 }
 
-/** 以 JSON 形态响应成功结果。 */
 internal suspend fun ApplicationCall.respondIntegrationJson(body: String) {
     respondText(body, ContentType.Application.Json, HttpStatusCode.OK)
 }
 
-/** 把用例层结果映射成 HTTP 响应。状态码与错误码全部来自 [FailureKind]。 */
 internal suspend fun <T> ApplicationCall.respondOutcome(
     outcome: IntegrationResult<T>,
     serializer: KSerializer<T>,
@@ -243,14 +541,6 @@ internal suspend fun <T> ApplicationCall.respondOutcome(
     }
 }
 
-/**
- * 读请求体并解码；失败时自行响应 `400` 并返回 `null`。
- *
- * 用 `receiveText()` + 手动解码，而不是 `call.receive<T>()`：后者在
- * `Content-Type` 不匹配时抛 `CannotTransformContentToTypeException`，
- * 于是「集成方忘了写 `Content-Type: application/json`」会变成 500 ——
- * 那明明是客户端的参数错误，必须是 400。
- */
 internal suspend fun <T> ApplicationCall.receiveJson(serializer: KSerializer<T>): T? {
     val body = runCatching { receiveText() }.getOrNull().orEmpty()
     if (body.isBlank()) {
@@ -270,53 +560,17 @@ internal suspend fun <T> ApplicationCall.receiveJson(serializer: KSerializer<T>)
 
 // ============ 事件流（SSE） ============
 
-/**
- * 心跳间隔。
- *
- * 要小于常见反向代理的空闲超时（通常 30–60 秒），否则代理会在两次心跳之间把连接掐掉，
- * 而两端都以为连接还在。
- */
 private const val SSE_HEARTBEAT_MS = 15_000L
 
-/** 事件流里可能出现的两种消息。 */
 private sealed interface SseMessage {
-    /** 一次状态变化。 */
     data class Playback(val dto: PlaybackDto) : SseMessage
-
-    /** 心跳：只推动 TCP 写出，不含数据。 */
     data object Ping : SseMessage
 }
 
-/**
- * 播放状态事件流（Server-Sent Events）。
- *
- * ### 线上形状
- * ```
- * event: playback
- * data: {"isPlaying":true,...}
- *
- * : ping
- *
- * ```
- * 心跳用**注释行**（`:` 开头）而不是发一个空事件：`EventSource` 会忽略注释行，
- * 但它会推动 TCP 写出，于是**半开连接**（对端已消失但没发 FIN）会在写失败时暴露。
- * 没有心跳的话这种连接会一直挂着，服务端永远不知道要回收。
- *
- * ### 三个必须处理的点
- * 1. **先发当前快照**：否则用户在点播放之前集成方什么都收不到，现象是「连上了但一直
- *    没数据」，很难判断是坏了还是在等。这里靠 `StateFlow` 订阅时**立刻重放当前值**
- *    天然拿到快照，快照与后续变化走**同一条流**。
- * 2. **依靠 StateFlow 天然重放**：`StateFlow` 订阅时自动发送当前值快照，
- *    避免手动发快照与异步流订阅之间的竞态导致丢帧。
- * 3. **断开时必须安静收尾**：客户端关掉页面会让写入抛异常。不捕获会记成服务端错误
- *    并污染日志，而「用户关了页面」根本不是错误。这里刻意 `catch (Throwable)` ——
- *    任何写失败都只意味着**这一个订阅者**没了，不该影响其它连接，更不该拖垮服务。
- *    ⚠️ 代价是**真 bug 也会被吞掉**：调试事件流时先把这里临时换成 `catch (e) { e.printStackTrace() }`。
- *
- * ### 不下发的东西
- * 只有 [PlaybackDto]。队列内容、cookie、上游签名 URL 一律不给 —— 与其余端点同一条纪律。
- */
-private suspend fun ApplicationCall.streamPlaybackEvents(service: IntegrationService) {
+private suspend fun ApplicationCall.streamPlaybackEvents(
+    service: IntegrationService,
+    principal: IntegrationPrincipal = IntegrationPrincipal.Master,
+) {
     respondTextWriter(contentType = ContentType.Text.EventStream) {
         val states = service.playbackStates()
 
@@ -329,7 +583,7 @@ private suspend fun ApplicationCall.streamPlaybackEvents(service: IntegrationSer
 
         try {
             merge(
-                states.map { SseMessage.Playback(service.playbackDto(it)) },
+                states.map { SseMessage.Playback(service.playbackDto(it, principal)) },
                 heartbeats,
             ).collect { message ->
                 when (message) {
@@ -341,22 +595,23 @@ private suspend fun ApplicationCall.streamPlaybackEvents(service: IntegrationSer
                 }
             }
         } catch (_: Throwable) {
-            // 订阅者断开，或服务正在停止。都不是错误，安静收尾。
+            // 订阅者断开，或服务正在停止。
         }
     }
 }
 
-/**
- * 写一个 `event: playback` 消息。
- *
- * 立刻 `flush()` 而不是攒着：事件流的意义就是**实时**，缓冲会让状态延迟若干秒才到，
- * 而集成方会以为推送坏了。
- */
 private fun Writer.writeSsePlayback(playback: PlaybackDto) {
     write("event: playback\n")
     write("data: ${IntegrationJson.encodeToString(PlaybackDto.serializer(), playback)}\n\n")
     flush()
 }
 
-actual fun createIntegrationRoutes(service: IntegrationService): IntegrationRouteMount =
-    KtorIntegrationRoutes(service)
+actual fun createIntegrationRoutes(
+    service: IntegrationService,
+    pairing: IntegrationPairingManager?,
+    activeConfig: (() -> LocalServerConfig)?,
+): IntegrationRouteMount = KtorIntegrationRoutes(
+    service = service,
+    pairing = pairing,
+    activeConfig = activeConfig,
+)
