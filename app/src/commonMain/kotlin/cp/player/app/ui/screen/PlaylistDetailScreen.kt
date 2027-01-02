@@ -109,6 +109,7 @@ import cp.player.app.ui.component.playlistContextMenuItems
 import cp.player.app.ui.component.playlistShareText
 import cp.player.app.ui.component.rememberConfirmState
 import cp.player.app.ui.component.songShareText
+import cp.player.app.ui.component.toAlbumDetailRouteOrNull
 import cp.player.app.ui.model.PlaylistDetailScreenModel
 import cp.player.app.ui.model.PlaylistDetailUiState
 import cp.player.app.ui.navigation.LocalAppNavigator
@@ -378,6 +379,9 @@ fun PlaylistDetailContent(
             isDownloaded = AppModel.isDownloaded(track.id),
             onDownload = { AppModel.downloadTrack(track) },
             onAddToPlaylist = { addToPlaylistIds = listOf(track.id) },
+            onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                { navigator.push(route) }
+            },
             onShare = { shareText(songShareText(track)) },
             onShowInfo = { showInfoTarget = track },
             onRemoveFromPlaylist = if (isOwner) {

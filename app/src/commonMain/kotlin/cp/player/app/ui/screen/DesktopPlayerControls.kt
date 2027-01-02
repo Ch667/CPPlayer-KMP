@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccessAlarm
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
@@ -148,6 +149,7 @@ internal fun rememberDesktopContextMenuItems(
     onOpenSheet: (PlayerSheet) -> Unit,
     onChangeLyricsSource: (() -> Unit)?,
     onOpenMv: (Long) -> Unit,
+    onOpenAlbum: (() -> Unit)? = null,
     onBack: () -> Unit,
 ): List<CpContextMenuItem> {
     val track = state.currentTrack ?: return emptyList()
@@ -163,6 +165,7 @@ internal fun rememberDesktopContextMenuItems(
         supportsComments,
         expressiveStyle,
         aiLyricsTranslationEnabled,
+        onOpenAlbum,
         track,
         s,
     ) {
@@ -298,6 +301,15 @@ internal fun rememberDesktopContextMenuItems(
                     onClick = { moreSheets.showAddToPlaylist = true },
                 ),
             )
+            onOpenAlbum?.let { openAlbum ->
+                add(
+                    CpContextMenuItem(
+                        label = s.contextMenu.viewAlbum,
+                        icon = Icons.Rounded.Album,
+                        onClick = openAlbum,
+                    ),
+                )
+            }
             add(
                 CpContextMenuItem(
                     label = s.player.songDetailsMenu,

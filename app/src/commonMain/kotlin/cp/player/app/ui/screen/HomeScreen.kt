@@ -48,6 +48,7 @@ import cp.player.app.ui.component.SongDetailInfoDialog
 import cp.player.app.ui.component.SongOptionsSheet
 import cp.player.app.ui.component.formatDurationShort
 import cp.player.app.ui.component.songShareText
+import cp.player.app.ui.component.toAlbumDetailRouteOrNull
 import cp.player.app.ui.model.HomeScreenModel
 import cp.player.app.ui.model.NewSongRegion
 import cp.player.app.ui.model.PlaylistSource
@@ -469,6 +470,9 @@ private fun HomeScreenContent(model: HomeScreenModel) {
             onAddToPlaylist = { addToPlaylistTrack = track },
             onDownload = { AppModel.downloadTrack(track) },
             onShowInfo = { showInfoTarget = track },
+            onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                { navigator.push(route) }
+            },
             onShare = { shareText(songShareText(track)) },
         )
     }

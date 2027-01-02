@@ -44,6 +44,7 @@ interface ContextMenuStrings {
 
     // —— 专辑 / 歌手 ——
     val shareAlbum: String
+    val viewAlbum: String
     val viewArtist: String
     val playTopSongs: String
     val downloadTopSongs: String
@@ -91,6 +92,7 @@ object ContextMenuStringsZh : ContextMenuStrings {
     override val sortDefaultShort = "默认"
 
     override val shareAlbum = "分享专辑"
+    override val viewAlbum = "查看专辑"
     override val viewArtist = "查看歌手"
     override val playTopSongs = "播放热门歌曲"
     override val downloadTopSongs = "下载热门歌曲"
@@ -138,6 +140,7 @@ object ContextMenuStringsEn : ContextMenuStrings {
     override val sortDefaultShort = "Default"
 
     override val shareAlbum = "Share album"
+    override val viewAlbum = "View album"
     override val viewArtist = "View artist"
     override val playTopSongs = "Play top songs"
     override val downloadTopSongs = "Download top songs"

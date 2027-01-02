@@ -141,6 +141,9 @@ fun PlayerMoreSheets(
             onShowInfo = { sheets.showSongInfo = true },
             onEditMetadata = { sheets.showMetadataEditor = true },
             onOpenSimilar = { sheets.showSimilarSongs = true },
+            onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                { appNavigator.push(route) }
+            },
             onOpenLyricOffset = { sheets.showLyricOffset = true },
             onOpenLyricSync = { appNavigator.pushRoot(AppRoute.LyricSyncStudio) },
             // 一起听是**整页**体验（要盖住窗口含侧栏），所以走 pushRoot。
@@ -251,6 +254,12 @@ fun PlayerMoreSheets(
                 {
                     sheets.showSongInfo = false
                     appNavigator.push(AppRoute.UserProfile(artist.id, artist.name, artist.resourceId))
+                }
+            },
+            onAlbumClick = track.toAlbumDetailRouteOrNull()?.let { route ->
+                {
+                    sheets.showSongInfo = false
+                    appNavigator.push(route)
                 }
             },
             onDismiss = { sheets.showSongInfo = false },

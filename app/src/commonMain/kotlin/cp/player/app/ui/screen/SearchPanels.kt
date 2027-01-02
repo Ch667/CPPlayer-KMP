@@ -80,6 +80,7 @@ import cp.player.app.ui.component.legacySegmentShape
 import cp.player.app.ui.component.playlistShareText
 import cp.player.app.ui.component.smartScrollHighlight
 import cp.player.app.ui.component.songShareText
+import cp.player.app.ui.component.toAlbumDetailRouteOrNull
 import cp.player.app.ui.component.toTrackSummary
 import cp.player.app.ui.component.uniqueLazyKeys
 import cp.player.app.ui.model.HomeScreenModel
@@ -190,6 +191,10 @@ internal class SearchActions(
         }
     }
 
+    fun openTrackAlbum(track: TrackSummary): (() -> Unit)? = track.toAlbumDetailRouteOrNull()?.let { route ->
+        { navigator.push(route) }
+    }
+
     fun songMenuActions(track: TrackSummary, queueIds: List<String>, index: Int): SongMenuActions = SongMenuActions(
         onPlay = {
             CoverFlight.play(track.id, track.coverUrl)
@@ -203,6 +208,7 @@ internal class SearchActions(
         isDownloaded = AppModel.isDownloaded(track.id),
         onDownload = { AppModel.downloadTrack(track) },
         onAddToPlaylist = { sheets.addToPlaylistTrack = track },
+        onOpenAlbum = openTrackAlbum(track),
         onShare = { shareText(songShareText(track)) },
     )
 
@@ -873,6 +879,7 @@ internal fun SearchModalSheets(
             onDownload = { AppModel.downloadTrack(track) },
             onShowInfo = { sheets.showInfoTarget = track },
             onPlayMv = actions.playTrackMv(track),
+            onOpenAlbum = actions.openTrackAlbum(track),
         )
     }
 

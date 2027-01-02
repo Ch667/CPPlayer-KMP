@@ -129,6 +129,14 @@ fun SongDetailInfoDialog(
             }
         }
     }
+    val albumClick: (() -> Unit)? = remember(track.albumResourceId, track.album, track.coverUrl, navigator) {
+        track.toAlbumDetailRouteOrNull()?.let { route ->
+            {
+                onDismiss()
+                navigator.push(route)
+            }
+        }
+    }
 
     val sheetBody: @Composable (showClose: Boolean) -> Unit = { showClose ->
         val colors = MaterialTheme.colorScheme
@@ -254,6 +262,7 @@ fun SongDetailInfoDialog(
                                     label = if (isZh) "专辑" else "Album",
                                     value = album,
                                     icon = Icons.Rounded.Album,
+                                    onClick = albumClick,
                                 ),
                             )
                         }
@@ -329,6 +338,7 @@ fun SongDetailInfoDialog(
                                     label = if (isZh) "专辑" else "Album",
                                     value = album,
                                     icon = Icons.Rounded.Album,
+                                    onClick = albumClick,
                                 ),
                             )
                         }

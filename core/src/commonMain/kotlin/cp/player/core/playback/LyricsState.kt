@@ -30,6 +30,8 @@ data class QueueItem(
     val album: String?,
     val coverUrl: String?,
     val durationMs: Long,
+    /** Provider-local album ID, enabling "open album" from the queue. */
+    val albumResourceId: String? = null,
 )
 
 internal fun TrackSummary.toQueueItem(canonicalMediaId: String? = null): QueueItem = QueueItem(
@@ -39,4 +41,5 @@ internal fun TrackSummary.toQueueItem(canonicalMediaId: String? = null): QueueIt
     album = album,
     coverUrl = coverUrl,
     durationMs = durationMs,
+    albumResourceId = albumResourceId,
 )

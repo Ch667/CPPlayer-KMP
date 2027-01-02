@@ -103,6 +103,7 @@ import cp.player.app.AppModel
 import cp.player.app.i18n.cpStrings
 import cp.player.app.platform.BackHandler
 import cp.player.app.platform.shareText
+import cp.player.app.ui.navigation.LocalAppNavigator
 import cp.player.app.ui.theme.CpMotion
 import cp.player.app.ui.theme.LocalIsDarkTheme
 import cp.player.app.ui.util.RegisterPageSearchFocus
@@ -722,6 +723,7 @@ fun QueueContent(
 
     optionsTarget?.let { (index, item) ->
         val likedIds by AppModel.playback.likedIds.collectAsState()
+        val navigator = LocalAppNavigator.current
         val track = item.toTrackSummary(preserveMediaId = true)
         val isLocal = CPMediaId.isLocal(item.mediaId)
         SongOptionsSheet(
@@ -765,6 +767,9 @@ fun QueueContent(
             onDownload = { AppModel.downloadTrack(track) },
             onShowInfo = { detailTarget = item },
             onEditMetadata = { editTarget = track },
+            onOpenAlbum = track.toAlbumDetailRouteOrNull()?.let { route ->
+                { navigator.push(route) }
+            },
             onShare = item::share,
             coverUrl = item.coverUrl,
         )

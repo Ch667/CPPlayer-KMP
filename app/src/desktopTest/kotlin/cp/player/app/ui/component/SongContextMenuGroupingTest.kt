@@ -79,6 +79,7 @@ class SongContextMenuGroupingTest {
                 onDownload = {},
                 onAddToPlaylist = {},
                 onAddToLocalPlaylist = {},
+                onOpenAlbum = {},
                 onShare = {},
                 onShowInfo = {},
                 onDislike = {},
